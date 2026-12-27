@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   addLabels,
+  addSheets,
+  amend,
+  applyReading,
   commit,
   isLoose,
   patchLabels,
@@ -8,11 +11,13 @@ import {
   removeLabel,
   removeSheet,
   renumber,
+  setFigs,
   startHistory,
   toggleSkip,
   undo,
 } from './model.ts';
-import { docOf, labelOf } from './fixture.ts';
+import { docOf, labelOf, sheetOf } from './fixture.ts';
+import type { FigDoc, Sheet } from './model.ts';
 
 describe('figure document', () => {
   it('hands out ids that are unique across sheets and labels', () => {
@@ -66,5 +71,88 @@ describe('figure document', () => {
   it('records no step for an edit that changed nothing', () => {
     const h = startHistory(docOf({}));
     expect(commit(h, h.now)).toBe(h);
+  });
+});
+
+const figs = (d: FigDoc | Sheet[]) => ('sheets' in d ? d.sheets : d).map((s) => s.figs);
+const reading = (figs: string[], signs: string[] = []) => ({ figs, signs, prose: false });
+
+describe('figure numbers', () => {
+  it('counts on from the sheet before where the file does not say', () => {
+    expect(figs(docOf({}, {}))).toEqual(['1', '2']);
+    expect(figs(docOf({ figs: '3a, 3b' }, {}, {}))).toEqual(['3a, 3b', '4', '5']);
+  });
+
+  it('gives no number twice', () => {
+    expect(figs(docOf({ figs: '1' }, {}, { figs: '2' }, {}))).toEqual(['1', '', '2', '3']);
+  });
+
+  it('counts anew around a number the drafter sets, and leaves that alone', () => {
+    let d = setFigs(docOf({}, {}, {}), 2, '5');
+    expect(figs(d)).toEqual(['1', '5', '6']);
+    expect(figs(removeSheet(d, 1))).toEqual(['5', '6']);
+    d = { ...d, sheets: applyReading(d.sheets, 2, reading(['7'])) };
+    expect(figs(d)).toEqual(['1', '5', '6']);
+  });
+
+  it('takes a number that was read, and lets the others follow', () => {
+    const d = docOf({ unread: true }, { unread: true }, {});
+    const read = applyReading(d.sheets, 1, reading(['4'], ['10', '12']));
+    expect(figs(read)).toEqual(['4', '5', '6']);
+    expect(read[0]).toMatchObject({ from: 'scan', printed: ['10', '12'] });
+    expect(read[0]).not.toHaveProperty('unread');
+    expect(read[1].unread).toBe(true);
+  });
+
+  it('keeps counting where nothing could be read', () => {
+    const d = docOf({ unread: true }, {});
+    expect(figs(applyReading(d.sheets, 1, null))).toEqual(['1', '2']);
+    expect(applyReading(d.sheets, 1, reading([]))[0]).toMatchObject({ from: 'count' });
+  });
+
+  it('prefers its own reading to the hidden text of a scanner, if it has one', () => {
+    const d = docOf({ figs: '56', from: 'scan', unread: true }, {});
+    expect(figs(d)).toEqual(['56', '57']);
+    expect(figs(applyReading(d.sheets, 1, reading(['5c'])))[0]).toBe('5c');
+    expect(figs(applyReading(d.sheets, 1, reading([])))).toEqual(['56', '57']);
+  });
+
+  it('comes to the same numbers in whatever order the sheets are read', () => {
+    const texts = [['1e', '1f'], ['1g'], ['2']];
+    for (const order of [
+      [0, 1, 2],
+      [2, 1, 0],
+      [1, 2, 0],
+    ]) {
+      let { sheets } = docOf({ unread: true }, { unread: true }, { unread: true });
+      for (const i of order) sheets = applyReading(sheets, i + 1, reading(texts[i]));
+      expect(figs(sheets)).toEqual(['1e, 1f', '1g', '2']);
+    }
+  });
+
+  it('corrects one reading by the next', () => {
+    const d = docOf({ unread: true }, { unread: true });
+    const one = applyReading(d.sheets, 1, reading(['14']));
+    expect(figs(one)).toEqual(['14', '15']);
+    expect(figs(applyReading(one, 2, reading(['1b'])))).toEqual(['1a', '1b']);
+  });
+});
+
+describe('amend', () => {
+  it('reaches every state, takes no undo step, and keeps shared sheets shared', () => {
+    const start = docOf({ unread: true }, {});
+    let h = startHistory(start);
+    h = commit(h, addLabels(h.now, 2, [labelOf()]));
+    h = commit(h, addSheets(h.now, [sheetOf()]));
+    h = undo(h);
+    h = amend(h, (all) => applyReading(all, 1, reading(['4'])));
+    expect(h.past).toHaveLength(1);
+    expect(figs(h.now)).toEqual(['4', '5']);
+    const before = undo(h).now;
+    expect(figs(before)).toEqual(['4', '5']);
+    // Sheet 1 is the same in both: undo tells by that which sheet it changed.
+    expect(before.sheets[0]).toBe(h.now.sheets[0]);
+    expect(before.sheets[1]).not.toBe(h.now.sheets[1]);
+    expect(figs(redo(h).now)).toEqual(['4', '5', '6']);
   });
 });

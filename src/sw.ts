@@ -1,10 +1,10 @@
 // Offline cache for the RefSign Checker app shell.
 //
-// The three constants below are substituted at build time by the
+// The constants below are substituted at build time by the
 // refcheck-sw-precache plugin (build/swPrecache.ts); the placeholder text is
 // what ships in the repo and is never what runs. The plugin throws if it cannot
 // find them, so a rename here cannot silently ship a worker that caches nothing.
-// Ambient declarations for the three build-time constants. They are `declare`
+// Ambient declarations for the build-time constants. They are `declare`
 // so the substitution below has something to type-check against; the statements
 // erase entirely, which is why the type stripping has to run BEFORE the token
 // substitution (see swPrecache.ts) — otherwise replaceAll would rewrite the
@@ -12,6 +12,7 @@
 declare const __SW_BUILD_ID__: string;
 declare const __SW_BASE__: string;
 declare const __SW_PRECACHE__: string[];
+declare const __SW_ON_DEMAND__: string[];
 
 // This file runs in a ServiceWorkerGlobalScope, not a window. `lib: WebWorker`
 // types the global `self` as the generic WorkerGlobalScope, which has no
@@ -25,6 +26,8 @@ const sw = self as unknown as ServiceWorkerGlobalScope;
 const BUILD_ID = __SW_BUILD_ID__;
 const BASE = __SW_BASE__;
 const PRECACHE = __SW_PRECACHE__;
+/** Large, and fetched only by those who need it — see swPrecache.ts. */
+const ON_DEMAND = __SW_ON_DEMAND__;
 
 // Named after the build id, so each deploy gets its own cache and the activate
 // handler below can evict the previous one. A fixed name (what this used to
@@ -83,6 +86,18 @@ async function precacheAll(): Promise<void> {
   );
 }
 
+// What an earlier visit fetched on demand moves to the new cache with the rest:
+// activate deletes the old one, and 8.5 MB would be downloaded again after every
+// deploy — or be missing, for someone who is offline by then. Best effort: a full
+// disk must not stop the update.
+async function carryOver(): Promise<void> {
+  const cache = await caches.open(CACHE_NAME);
+  for (const url of ON_DEMAND) {
+    const had = await caches.match(url, MATCH_OPTS);
+    if (had) await cache.put(url, had).catch(() => {});
+  }
+}
+
 // Whether a precache URL must come from the network rather than from an older
 // cache. Only content-hashed URLs may be carried over; anything whose bytes can
 // change under a stable URL has to be fetched, or a deploy would pin the old
@@ -92,7 +107,11 @@ function mustRefetch(url: string): boolean {
 }
 
 sw.addEventListener('install', (event) => {
-  event.waitUntil(precacheAll().then(() => sw.skipWaiting()));
+  event.waitUntil(
+    precacheAll()
+      .then(carryOver)
+      .then(() => sw.skipWaiting())
+  );
 });
 
 sw.addEventListener('activate', (event) => {

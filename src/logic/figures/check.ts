@@ -97,6 +97,7 @@ export interface FigureCheck {
 export function checkFigures(text: TextSigns, doc: FigDoc): FigureCheck {
   const on = new Map<string, Placement[]>();
   const terms = new Map<string, string>();
+  const names = new Map(text.signs.map((s) => [s.sign, s.term]));
   let loose = 0;
   for (const sheet of doc.sheets) {
     const here = new Map<string, Placement>();
@@ -107,10 +108,11 @@ export function checkFigures(text: TextSigns, doc: FigDoc): FigureCheck {
       if (p) p.count++;
       else here.set(l.sign, { sheet: sheet.id, label: l.id, count: 1 });
     }
-    // A numeral the drawing already carries counts, but only if the text knows
-    // it: a drawing's text is full of numbers that are not signs.
+    // A numeral the drawing already carries counts, but only if it is a sign with
+    // a term in the text: a drawing is full of numbers that are none, and so is
+    // what the text only ever uses bare ("Fig. 3").
     for (const sign of sheet.printed)
-      if (text.known.has(sign) && !here.has(sign))
+      if (names.has(sign) && !here.has(sign))
         here.set(sign, { sheet: sheet.id, label: null, count: 1 });
     for (const [sign, p] of here) {
       const list = on.get(sign);
@@ -119,7 +121,6 @@ export function checkFigures(text: TextSigns, doc: FigDoc): FigureCheck {
     }
   }
 
-  const names = new Map(text.signs.map((s) => [s.sign, s.term]));
   const skip = new Set(doc.skipped);
   const placed: FigRow[] = [];
   const unknown: UnknownRow[] = [];

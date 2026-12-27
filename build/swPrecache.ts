@@ -18,6 +18,13 @@ import type { Plugin, ResolvedConfig, Rollup } from 'vite';
 export const UNHASHED = ['manifest.webmanifest', 'icon.svg'];
 
 /**
+ * What reads scanned figures (src/components/figures/ocr.ts): 8.5 MB that only
+ * someone who opens a scan ever needs. Never precached; the worker keeps it once
+ * it has been fetched, and carries it over from one deploy to the next.
+ */
+export const ON_DEMAND = /^assets\/(ocr-runtime|search|read)-[^/]*\.bin$|^assets\/ocr\.worker-/;
+
+/**
  * Short, stable id for a set of filenames (FNV-1a, base36).
  * Not cryptographic — it only needs to change when the asset set changes.
  */
@@ -50,14 +57,14 @@ export function precacheUrls(base: string, emitted: string[]): string[] {
     // index.html is reachable as the base URL, already added above. sw.js must
     // never cache itself — the browser handles worker updates separately, and a
     // cached worker script would pin the app to a stale build.
-    if (name === 'sw.js' || name === 'index.html') continue;
+    if (name === 'sw.js' || name === 'index.html' || ON_DEMAND.test(name)) continue;
     urls.add(prefix + name);
   }
   for (const name of UNHASHED) urls.add(prefix + name);
   return [...urls];
 }
 
-const TOKENS = ['__SW_BUILD_ID__', '__SW_BASE__', '__SW_PRECACHE__'];
+const TOKENS = ['__SW_BUILD_ID__', '__SW_BASE__', '__SW_PRECACHE__', '__SW_ON_DEMAND__'];
 
 /**
  * Substitute the build-time constants into the service worker source.
@@ -65,7 +72,7 @@ const TOKENS = ['__SW_BUILD_ID__', '__SW_BASE__', '__SW_PRECACHE__'];
  * worker that precaches nothing.
  *
  * @param source  The service worker source, TYPES ALREADY STRIPPED. That order
- *   is load-bearing: sw.ts declares the three tokens as ambient constants so it
+ *   is load-bearing: sw.ts declares the tokens as ambient constants so it
  *   can type-check, and substituting first would rewrite the tokens inside those
  *   `declare` lines too and emit `declare const ["/a","/b"]: string[]`.
  */
@@ -78,15 +85,18 @@ export function renderServiceWorker(
       throw new Error(`sw.js is missing the ${token} placeholder — precaching would be skipped`);
   }
   const urls = precacheUrls(base, emitted);
-  // All three values are substituted as JSON literals, because in sw.ts the
+  const root = base.endsWith('/') ? base : base + '/';
+  const onDemand = emitted.filter((name) => ON_DEMAND.test(name)).map((name) => root + name);
+  // All values are substituted as JSON literals, because in sw.ts the
   // tokens are bare identifiers (`const BASE = __SW_BASE__;`) rather than the
   // contents of a string. They have to arrive carrying their own quotes; they
   // used to sit inside quotes in the source, and emitting them raw produced
   // `const BASE = /;`.
   return source
-    .replaceAll('__SW_BUILD_ID__', JSON.stringify(buildId(urls)))
-    .replaceAll('__SW_BASE__', JSON.stringify(base.endsWith('/') ? base : base + '/'))
-    .replaceAll('__SW_PRECACHE__', JSON.stringify(urls));
+    .replaceAll('__SW_BUILD_ID__', JSON.stringify(buildId([...urls, ...onDemand])))
+    .replaceAll('__SW_BASE__', JSON.stringify(root))
+    .replaceAll('__SW_PRECACHE__', JSON.stringify(urls))
+    .replaceAll('__SW_ON_DEMAND__', JSON.stringify(onDemand));
 }
 
 /**

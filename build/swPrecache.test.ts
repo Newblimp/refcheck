@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { precacheUrls, buildId, renderServiceWorker, UNHASHED } from './swPrecache.ts';
+import { precacheUrls, buildId, renderServiceWorker, ON_DEMAND, UNHASHED } from './swPrecache.ts';
 
 const EMITTED = ['index.html', 'assets/index-abc123.js', 'assets/index-def456.css'];
 
@@ -51,6 +51,28 @@ describe('precacheUrls', () => {
   });
 });
 
+describe('what reads scans', () => {
+  const OCR = ['ocr-runtime-a1.bin', 'read-b2.bin', 'search-c3.bin', 'ocr.worker-d4.js'].map(
+    (n) => `assets/${n}`
+  );
+
+  it('is not downloaded by everybody, only known to the worker', () => {
+    const urls = precacheUrls('/refcheck/', [...EMITTED, ...OCR]);
+    expect(urls).toEqual(precacheUrls('/refcheck/', EMITTED));
+    const out = renderServiceWorker(
+      '__SW_BUILD_ID__ __SW_BASE__ __SW_PRECACHE__ ON_DEMAND = __SW_ON_DEMAND__;',
+      { base: '/refcheck/', emitted: [...EMITTED, ...OCR] }
+    );
+    const json = out.match(/ON_DEMAND = (\[.*\]);/)?.[1];
+    expect(JSON.parse(json ?? 'null')).toEqual(OCR.map((n) => `/refcheck/${n}`));
+  });
+
+  it('is told apart from chunks with a similar name', () => {
+    for (const name of ['assets/reader-x.js', 'assets/pdf.worker.min-x.mjs', 'assets/index-x.js'])
+      expect(ON_DEMAND.test(name), name).toBe(false);
+  });
+});
+
 describe('buildId', () => {
   it('changes when the asset set changes', () => {
     const a = buildId(precacheUrls('/refcheck/', EMITTED));
@@ -76,9 +98,10 @@ describe('renderServiceWorker', () => {
   // renderServiceWorker supplies the quotes.
   const SRC = `const BUILD_ID = __SW_BUILD_ID__;
 const BASE = __SW_BASE__;
-const PRECACHE = __SW_PRECACHE__;`;
+const PRECACHE = __SW_PRECACHE__;
+const ON_DEMAND = __SW_ON_DEMAND__;`;
 
-  it('substitutes all three placeholders', () => {
+  it('substitutes every placeholder', () => {
     const out = renderServiceWorker(SRC, { base: '/refcheck/', emitted: EMITTED });
     expect(out).not.toContain('__SW_BUILD_ID__');
     expect(out).not.toContain('__SW_BASE__');

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { figureFileKind } from '../../logic/fileKind.ts';
 import {
   EMPTY_DOC,
+  PROSE_CHARS,
   addSheets,
+  amend,
   commit,
   redo,
   startHistory,
@@ -10,16 +12,13 @@ import {
 } from '../../logic/figures/model.ts';
 import { readSource } from './engine.ts';
 import { loadFigures, saveDoc, saveSources } from './store.ts';
-import type { FigDoc, History } from '../../logic/figures/model.ts';
+import type { FigDoc, History, Sheet } from '../../logic/figures/model.ts';
 import type { FigSource, ReadSheet } from './engine.ts';
 
 // ── useFigures ───────────────────────────────────────────────────────────────
 // The figure document and the files behind it: loading what was saved, taking in
 // new files, undo, and writing changes back. Nothing here knows about pointers
 // or panes.
-
-/** A page with more text than this is prose, not a drawing. */
-const PROSE_CHARS = 1200;
 
 export interface AddResult {
   /** The first sheet that came in, to open it. */
@@ -93,19 +92,20 @@ export function useFigures(onSaveFailed: () => void) {
     [set]
   );
 
+  /** Something was found out about the sheets, rather than done to them. */
+  const learn = useCallback(
+    (change: (sheets: Sheet[]) => Sheet[]) => set(amend(live.current, change)),
+    [set]
+  );
+
   const addRead = useCallback(
     (read: ReadSheet[]): number | null => {
       if (!read.length) return null;
       const before = live.current.now;
-      // Without a single "Fig. N" to go by, take the sheets in order: that is
-      // how drawings are filed, and the number is there to be corrected.
-      const unnamed = read.every((r) => !r.sheet.figs);
       const next = edit((d) =>
         addSheets(
           d,
-          read.map((r, i) =>
-            unnamed ? { ...r.sheet, figs: String(d.sheets.length + i + 1) } : r.sheet
-          )
+          read.map((r) => r.sheet)
         )
       );
       return next.sheets[before.sheets.length]?.id ?? null;
@@ -148,7 +148,9 @@ export function useFigures(onSaveFailed: () => void) {
     doc,
     ready,
     sources: sources.current,
+    live,
     edit,
+    learn,
     addFiles,
     addRead,
     /** Both return the document as it is afterwards. */

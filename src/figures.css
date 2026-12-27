@@ -135,6 +135,7 @@
   display: flex;
   gap: 7px;
   padding: 3px 6px;
+  user-select: none;
 }
 .fig-row:hover {
   background: var(--surface2);
@@ -142,6 +143,74 @@
 .fig-row.armed {
   background: var(--accent-glow);
   border-color: var(--accent);
+}
+.fig-check {
+  border: 1.5px solid var(--text-dim);
+  border-radius: 4px;
+  flex-shrink: 0;
+  height: 14px;
+  position: relative;
+  width: 14px;
+}
+.fig-row:hover .fig-check {
+  border-color: var(--accent);
+}
+.fig-row[aria-pressed='true'] .fig-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.fig-row[aria-pressed='true'] .fig-check::after {
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  content: '';
+  height: 7px;
+  left: 3.5px;
+  position: absolute;
+  top: 0.5px;
+  transform: rotate(45deg);
+  width: 3px;
+}
+.fig-all {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 0 7px;
+}
+.fig-all:hover,
+.fig-all[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fig-chosen {
+  display: flex;
+  gap: 6px;
+}
+.fig-chosen .fig-main-btn {
+  flex: 1;
+}
+.fig-new {
+  align-items: center;
+  background: none;
+  border: 1px dashed var(--accent);
+  border-radius: 7px;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  font-family: var(--font-ui);
+  gap: 7px;
+  padding: 4px 8px;
+  text-align: left;
+}
+.fig-new:hover {
+  background: var(--accent-glow);
+}
+.fig-new small {
+  color: var(--warn);
+  margin-left: auto;
 }
 .fig-row .sign-n {
   font-size: 13px;
@@ -206,7 +275,7 @@
   display: flex;
   font-size: 11.5px;
   gap: 8px;
-  padding: 0 6px 5px 39px;
+  padding: 0 6px 5px 60px;
 }
 
 /* The tools */

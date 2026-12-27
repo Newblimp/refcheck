@@ -21,7 +21,9 @@ A patent draft must keep its reference signs (`10`, `12a`, `I.1`) and their term
    and the **claim tree**: the dependency graph drawn as an arc diagram
 
 It also **makes** the other half of a draft: the **figure editor** puts the signs onto uploaded
-drawings (PDF or images) with leader lines, checks them against the text and exports a PDF.
+drawings (PDF or images, scans and handwriting included) with leader lines, checks them against
+the text and exports a PDF. **Nothing leaves the browser**: no feature may send a draft or a
+drawing anywhere, reading scans included.
 
 What it must NOT report matters as much: a checker that cries wolf gets switched off. The
 clearest case is **Cumulative References** below ("erste Welle 10 … die Wellen 10, 20 und
@@ -50,7 +52,11 @@ build/
                         asset and strips HTML comments. Must run BEFORE swPrecache reads
                         the bundle keys. Fails the build if a chunk still names that asset
   swPrecache.ts         Vite plugin: type-strips src/sw.ts and injects the asset list + a
-                        build id into dist/sw.js. Strip FIRST, substitute second
+                        build id into dist/sw.js. Strip FIRST, substitute second.
+                        ON_DEMAND names what is never precached (the scan reader)
+  gzipAsset.ts          Vite plugin: `….wasm?gzip` ships a file gzipped, and keeps ONNX
+                        Runtime from pulling in its plain 14.8 MB as well
+  ocrModels.py          How assets/ocr/*.bin were made; run by hand, never by the build
   budget.ts             Payload budget (npm run budget, in CI after the build). Knows the
                         lazy chunks by name — a new lazy chunk must be added to LAZY or its
                         bytes count against the critical path under their own name
@@ -70,6 +76,8 @@ src/
   assets/refsign-sans.ttf  7 KB subset of Liberation Sans (SIL OFL 1.1, licence beside it),
                         Arial's widths. Fetched on export only and embedded in the PDF where
                         the user's own Arial cannot be read; never a web font
+  assets/ocr/           The two networks that read scans, PP-OCRv6 small (Apache-2.0; LICENSE
+                        and NOTICE beside them). Fetched when the first scan is opened
   logic/
     constants.ts        Lang/Mode types, EXCL, article sets, the modifier vocabulary
                         (EN_ORD/DE_ORD), SIGN_RE/ROMAN_RE/isSignToken/compareSigns,
@@ -120,7 +128,10 @@ src/
       autoPlace.ts      buildInk / bestSpot / distribute / connectParked — where a number goes
       figureRefs.ts     "Fig. 2 shows …" → which signs belong to which figure
       check.ts          textSigns / checkFigures / sheetQueue / nextInQueue
-      typeSign.ts       Digits typed over the figure → a sign
+      typeSign.ts       Digits typed over the figure → a sign; "24 spring" → sign and term
+      readSheet.ts      readSheet — a scanned sheet → its figure numbers and signs
+      captions.ts       isCaption / readCaption / settle — "Fic.1" → 1, 14 beside 1b → 1a
+      textBoxes.ts      The arithmetic around the networks; LETTERS must match read.bin
       overlay.ts        Labels → PDF operators; invert() of the sheet's matrix
       exportPdf.ts      exportFigures — the ONLY importer of pdf-lib
       ttf.ts            cutDown — a TrueType font reduced to the characters of a sign
@@ -147,9 +158,11 @@ src/
     figures/            Figures.tsx (workspace: next sign, keyboard, export), Stage.tsx (the
                         sheet and every gesture on it), LabelView.tsx, SignPalette.tsx (the
                         list, which IS the check), SheetStrip.tsx, useFigures.ts (document,
-                        undo, saving), store.ts (IndexedDB), engine.ts — the ONLY importer
-                        of pdfjs-dist, and the only place that touches a canvas; arial.ts —
-                        the user's own Arial, through the Local Font Access API
+                        undo, saving), useReading.ts (scans, in the background), ocr.ts /
+                        ocr.worker.ts — the ONLY importer of onnxruntime-web —, store.ts
+                        (IndexedDB), engine.ts — the ONLY importer of pdfjs-dist, and the
+                        only place that touches a canvas; arial.ts — the user's own Arial,
+                        through the Local Font Access API
     Section.tsx         The collapsible ▾/▸ header every list in both panes uses; an
                         optional `action` sits beside it (the reference list's Copy)
     SignCard.tsx        A sign with its term chips — each chip is a BUTTON cycling that
@@ -190,6 +203,8 @@ src/
 | `importPatentDoc()` / `exportPatentDoc()`                            | `logic/importDoc.ts`                                  | The seam App calls (lazy)                                                                       |
 | `bestSpot()` / `distribute()` / `connectParked()`                    | `logic/figures/autoPlace.ts`                          | Where a clicked sign's number stands; parking many at once; connecting a parked one             |
 | `checkFigures()` / `sheetQueue()` / `signsByFigure()`                | `logic/figures/check.ts`, `figureRefs.ts`             | Missing/unknown signs; what a sheet still needs; which figure a sign is described with          |
+| `readSheet()` / `readCaption()` / `settle()`                         | `logic/figures/readSheet.ts`, `captions.ts`           | A scan → figure numbers and signs; a caption as a pen left it; readings settled by neighbours   |
+| `applyReading()` / `amend()`                                         | `logic/figures/model.ts`                              | Taking a reading in; changing every undo state at once                                          |
 | `exportFigures()`                                                    | `logic/figures/exportPdf.ts`                          | The figures with their labels as one PDF                                                        |
 | `spawnBee()` / `stepBee()` / `beeGone()` / `countBees()`             | `logic/beeFlight.ts`, `beeCount.ts`                   | The easter egg                                                                                  |
 
@@ -367,6 +382,12 @@ unmounted (caret, scroll and undo survive), and the editor stays mounted behind 
   The queue decides which (the signs the description mentions with this figure), typing
   digits anywhere overrides it (new or used again), `autoPlace` decides where the number
   stands. One click per sign; every departure starts from there, never from a dialog
+- **A click in the list selects** (checkboxes; `Shift` a range, `all` a section). The selection is a
+  queue made by hand (`chosen`): it comes before the one made from the text, survives turning the
+  sheet, and is worked off click by click, so one row + one click in the drawing still places one
+  sign. The main button then reads **Add N selected** and parks them all, as Distribute does
+- **A sign the text does not have yet** is typed: over the figure, or in the box above the list,
+  where `24 spring` keeps its term. It is listed under _Not in the description_ until the text has it
 - **Gestures** (`Stage.tsx`): click an element = number + leader in the nearest clear paper
   (previewed under the pointer); drag from an element = the number goes where it is let go,
   or, dropped on an existing number, that one gets another line; drag a number or a tip to
@@ -392,8 +413,28 @@ unmounted (caret, scroll and undo survive), and the editor stays mounted behind 
   term now has another number in the text offers `12 → 22` for all figures
 - Without a description it checks against the claims, then the reference list, then nothing
 - **Import**: PDF pages with more than 1200 characters are prose and left out, with an "Add
-  anyway"; images are laid out on A4 inside the PCT margins; unnumbered sheets are numbered
-  in order. TIFF and password-protected PDFs are refused by name
+  anyway"; images are laid out on A4 inside the PCT margins. TIFF and password-protected PDFs are refused by name
+- **Figure numbers** come from the PDF's own text where it names them. Everything else is `unread`:
+  numbered by its turn at once (`from: 'count'`, shown as `Fig. 2?`) and read off the picture in the
+  background. What the drafter says is never overwritten; `Enter` in the field confirms a counted
+  number. A reading also yields the signs already in the drawing (0.9 sure or not at all: a wrong
+  one hides a missing sign) and drops scanned pages of text, with the usual "Add anyway"
+- **Hidden text is not the PDF's own text**: scanners and patent databases lay what their OCR made of
+  a page invisibly over it (text rendering mode 3), and on drawings it is often wrong ("Fig. 56" for
+  5G). Such a page is read like any scan; its number only stands in until then
+- **A reading is not an edit**: `amend` applies it to every undo state, keeping the sheets they share
+  identical, because `travel` finds the sheet an undo changed by identity. `Sheet.read` keeps the
+  numbers as read, and `settle` starts from those after every sheet, so the order does not matter
+- **How a scan is read** (PP-OCRv6 small on ONNX Runtime, WASM, one thread: more need headers GitHub
+  Pages cannot send). The detector looks at 800 px for signs and small print and at 360/420/480 px
+  for captions, since large script is only found small; captions are read several times, cut out of
+  the full 300 dpi, and vote; a sheet with writing on its side is also read turned. The networks
+  must take **handwriting**: Tesseract was tried and read none of the hand-lettered sheets. Measured
+  on 110 sheets of issued US patents (1880–2013) **as `greySheet` renders them** (another renderer
+  gives other results): 107 right, 8 of the 11 hand-lettered ones among
+  them, none with a wrong number. Weak: ornate script and very dense
+  old sheets. Repeat such a measurement when touching `captions.ts`: a looser pattern costs wrong
+  numbers, and a wrong number is worse than an honest `?`
 - **Sheet units are PDF points**, origin top left. `sheet.matrix` is PDF.js's viewport transform
   at scale 1; the export applies its inverse, which is what makes rotated and cropped pages
   come out right
@@ -707,13 +748,18 @@ file and one for the document.
 
 `npm run budget` (CI, after the build) measures gzipped transfer: **critical path 43.3 KB /
 50 KB** (index.html with inline CSS 5.9, entry chunk 29.8, vendor 7.4), **precached shell
-96.9 KB / 100 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
+100.2 KB / 110 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
 102 + its worker 394, pdf-lib 172). Ceilings, not targets.
 
 The PDF libraries are precached too (offline import and export must work) but in the
 background, and as chunks of their own (`manualChunks`) so a deploy carries them over instead of
 refetching them. They are budgeted apart because at seven times the rest of the app they would
 hide any growth in it.
+
+**What reads scans is 8.2 MB / 9 MB** (runtime 3.6, reader 2.7, detector 1.8) and is NOT precached:
+fetched when the first scan is opened, kept by the fetch handler, and carried from one deploy's
+cache to the next (`carryOver` in `sw.ts`). Offline before that first time, sheets stay counted and
+are read on the next visit. The files are gzipped at rest because not every host compresses them.
 
 What moves the critical path and what does not — all measured, do not re-spend the effort:
 
@@ -753,14 +799,14 @@ Native ES modules: run through the dev/preview server, not from disk.
   (`workflow_dispatch` deploys too, so a dropped Pages deployment can be retried)
 - **Dependencies**: `preact` (+ `preact/compat`), `fflate` (the `.docx` ZIP, ~6 KB gzipped,
   lazy), `pdfjs-dist` (reads and draws figure PDFs; pinned to 4.x, whose worker is one file
-  with no WASM beside it) and `pdf-lib` (writes them). Dev: Vite + `@preact/preset-vite`, terser, TypeScript (checker only —
+  with no WASM beside it), `pdf-lib` (writes them) and `onnxruntime-web` (runs the scan reader). Dev: Vite + `@preact/preset-vite`, terser, TypeScript (checker only —
   nothing emits from it; Node strips the types in `build/*.ts` itself, hence
   `erasableSyntaxOnly`), Vitest + jsdom + `@testing-library/preact` + user-event + jest-dom,
   `preact-render-to-string` (the smoke test, and what `react-dom/server` resolves to)
 
 ## Testing
 
-`npm test` runs **982 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
+`npm test` runs **1049 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
 runs under `jsdom` (`environmentMatchGlobs` in `vite.config.ts`; `src/test/setup.ts` adds
 jest-dom and `matchMedia`/`clipboard` stubs). `build/` is included, so the plugins are
 tested too.
@@ -803,8 +849,8 @@ Coverage by area (what each file pins that is easy to break):
 | `docx/read.test.ts`, `write.test.ts`, `lineDiff.test.ts`, `claimNumbering.test.ts`, `xmlText.test.ts`, `verify.test.ts`, `integrity.test.ts`                         | the reader/writer mirror, byte-identical untouched parts, claim alignment and numbering style, LCS bail-out, forbidden characters, verification in both directions, **the insertion/replacement collision**, `orderSplices` refusals                                                                                                                                                                                                                                                                                                                                  |
 | `palette.test.ts`                                                                                                                                                    | AA contrast of every token on every surface in both themes, ramp ordering, the stylesheet scans                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `beeFlight.test.ts`, `i18n.test.ts`, `swPrecache.test.ts`, `swInstall.test.ts`, `inlineCss.test.ts`, `budget.test.ts`                                                | the flight model, EN/DE key parity, the precache list and build id, the shipped install handler, stylesheet inlining + HTML comment stripping, the budget arithmetic                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, the swing of a leader, the font cut down to size (composed glyphs, refused embedding), and the exported PDF read back: rotated and cropped pages, which font it carries, protected files                                                                                                                                                                                                                                 |
-| `figures/Figures.ui.test.tsx`, `AppFigures.ui.test.tsx`                                                                                                              | the figure editor in jsdom with `engine.ts` and `store.ts` mocked: every gesture, warnings, renumbering, distribute/connect, undo, saving, export; and App's side: which files go where, shared shortcuts, Reset                                                                                                                                                                                                                                                                                                                                                      |
+| `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, reading a sheet with stand-in networks (turned, prose, votes), captions by hand and what must not be one, counted and read numbers across undo, the swing of a leader, the font cut down to size (composed glyphs, refused embedding), and the exported PDF read back: rotated and cropped pages, which font it carries, protected files                                                                                 |
+| `figures/Figures.ui.test.tsx`, `AppFigures.ui.test.tsx`                                                                                                              | the figure editor in jsdom with `engine.ts` and `store.ts` mocked: every gesture, warnings, renumbering, selecting from the list, new signs with a term, readings coming in, distribute/connect, undo, saving, export; and App's side: which files go where, shared shortcuts, Reset                                                                                                                                                                                                                                                                                  |
 | `use*.ui.test.tsx`                                                                                                                                                   | debouncing and the deferred first render; persistence (debounce, flush, quota, codecs); hotkeys; file drop counting; that `useEditorSync` reads no geometry at mount                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `App.ui.test.tsx`                                                                                                                                                    | the app end to end in jsdom: cards, dismissal, cycling and term chips, the reference list copy, `.docx` import/undo/export, the context menu (extend, insert sign, fix sign), find bar, keyboard navigation, panes, landmarks, reference-list check, claim statistics, the claim tree (chain lighting, jump), the bee                                                                                                                                                                                                                                                 |
 
@@ -825,8 +871,8 @@ casing 12.` flags sign 12 with both "housing" and "casing".
   literal; keep `EMPTY_RESULT` spelled out; keep both stacks in `styles.css` system fonts
 - Anything deferred to a lazy chunk must stay in the precache list (automatic) AND in
   `build/budget.ts`'s `LAZY` (manual), or the win reports as a loss
-- Only `figures/engine.ts` may import `pdfjs-dist` and only `figures/exportPdf.ts` `pdf-lib`: one
-  stray import puts hundreds of KB into the wrong chunk
+- Only `figures/engine.ts` may import `pdfjs-dist`, only `figures/exportPdf.ts` `pdf-lib` and only
+  `figures/ocr.worker.ts` `onnxruntime-web`: one stray import puts hundreds of KB into the wrong chunk
 - **A lazy chunk that imports another lazy chunk** is where the build bites: Vite listed the
   entry's stylesheet, which `inlineCss.ts` deletes, among its preloads, and the import failed on
   a real host while the dev server hid it. `cssCodeSplit: false` prevents it and `writeBundle` in

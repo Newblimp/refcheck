@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { asSign, typeKey, TYPE_GAP_MS } from './typeSign.ts';
+import { asEntry, asSign, typeKey, TYPE_GAP_MS } from './typeSign.ts';
 import type { Typed } from './typeSign.ts';
 
 const type = (keys: string, gap = 50): string | null => {
@@ -45,5 +45,15 @@ describe('asSign', () => {
     expect(asSign('I.1')).toBe('I.1');
     expect(asSign('housing')).toBeNull();
     expect(asSign('')).toBeNull();
+  });
+});
+
+describe('asEntry', () => {
+  it('takes a sign alone or with its term, however the two are separated', () => {
+    expect(asEntry('24')).toEqual({ sign: '24' });
+    expect(asEntry(' 24 spring ')).toEqual({ sign: '24', term: 'spring' });
+    expect(asEntry('24a: return spring')).toEqual({ sign: '24a', term: 'return spring' });
+    expect(asEntry('spring')).toBeNull();
+    expect(asEntry('')).toBeNull();
   });
 });

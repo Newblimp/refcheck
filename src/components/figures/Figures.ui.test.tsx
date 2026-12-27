@@ -7,6 +7,7 @@ import { Figures } from './Figures.tsx';
 import * as store from './store.ts';
 import type { ComponentProps } from 'preact';
 import type { FigDoc } from '../../logic/figures/model.ts';
+import type { SheetReading } from '../../logic/figures/readSheet.ts';
 import type { ReadSheet } from './engine.ts';
 
 // The figure editor end to end, minus what jsdom cannot do: PDF.js and the
@@ -23,9 +24,14 @@ vi.mock('./engine.ts', () => ({
     return read.map((r) => ({ ...r, sheet: { ...r.sheet, src: src.id } }));
   }),
   renderSheet: vi.fn(async () => document.createElement('canvas')),
+  greySheet: vi.fn(async () => ({ data: new Uint8Array(1), w: 1, h: 1 })),
   inkMap: vi.fn(async () => inkOf([{ x0: 200, y0: 300, x1: 400, y1: 500 }])),
   rasterFor: vi.fn(),
 }));
+/** What the reader makes of the sheets it is given, in turn; a function to throw. */
+const readings: (Partial<SheetReading> | Error)[] = [];
+const openReader = vi.hoisted(() => vi.fn());
+vi.mock('./ocr.ts', () => ({ openReader }));
 vi.mock('./store.ts', () => ({
   loadFigures: vi.fn(async () => null),
   saveDoc: vi.fn(async () => {}),
@@ -104,6 +110,15 @@ const list = () => within(q(document, '.fig-list'));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  readings.length = 0;
+  openReader.mockImplementation(async () => ({
+    read: async () => {
+      const r = readings.shift();
+      if (r instanceof Error) throw r;
+      return { figs: [], signs: [], prose: false, ...r };
+    },
+    close: () => {},
+  }));
   for (const k of Object.keys(files)) delete files[k];
   files['drawings.pdf'] = [page('1'), page('2')];
   vi.stubGlobal(
@@ -285,6 +300,172 @@ describe('Figures: other signs than the text has in mind', () => {
     fireEvent.click(screen.getByLabelText('10 is not needed in the figures'));
     expect(q(document, '.fig-progress').textContent).toContain('0 of 3');
     expect(next()).toBe('12');
+  });
+});
+
+describe('Figures: signs selected from the list', () => {
+  const pickRow = (sign: string, keys: object = {}) => {
+    const row = [...document.querySelectorAll('.fig-row')].find(
+      (r) => r.querySelector('.sign-n')?.textContent === sign
+    );
+    fireEvent.click(row as Element, keys);
+  };
+  const chosen = () =>
+    [...document.querySelectorAll('.fig-row[aria-pressed="true"] .sign-n')].map(
+      (n) => n.textContent
+    );
+
+  it('puts all of them around the figure with one button, then connects each', async () => {
+    await setup();
+    pickRow('14');
+    pickRow('10');
+    expect(chosen()).toEqual(['10', '14']);
+    fireEvent.click(screen.getByText('Add 2 selected'));
+    expect([...onSheet()].sort()).toEqual(['10:0', '14:0']);
+    expect(chosen()).toEqual([]);
+    expect(next()).toBe('10');
+    click(250, 300);
+    click(350, 300);
+    expect([...onSheet()].sort()).toEqual(['10:1', '14:1']);
+    expect(next()).toBe('12');
+    // One step back undoes one step.
+    key('z', { ctrlKey: true });
+    key('z', { ctrlKey: true });
+    key('z', { ctrlKey: true });
+    expect(onSheet()).toEqual([]);
+  });
+
+  it('or places them click by click, in the order they were selected', async () => {
+    await setup();
+    pickRow('14');
+    pickRow('12');
+    expect(next()).toBe('14');
+    click(250, 300);
+    expect(chosen()).toEqual(['12']);
+    expect(next()).toBe('12');
+    click(350, 300);
+    expect(onSheet()).toEqual(['14:1', '12:1']);
+    expect(screen.queryByText(/selected/)).toBeNull();
+    expect(next()).toBe('10');
+  });
+
+  it('selects a range with Shift, a whole section with "all", and lets go again', async () => {
+    await setup();
+    pickRow('10');
+    pickRow('14', { shiftKey: true });
+    expect(chosen()).toEqual(['10', '12', '14']);
+    pickRow('12');
+    expect(chosen()).toEqual(['10', '14']);
+    const all = screen.getByLabelText('Select all: Described with Fig. 1');
+    fireEvent.click(all);
+    expect(chosen()).toEqual(['10', '12', '14']);
+    fireEvent.click(all);
+    expect(chosen()).toEqual([]);
+    pickRow('10');
+    key('Escape');
+    expect(chosen()).toEqual([]);
+    pickRow('10');
+    fireEvent.click(screen.getByLabelText(/^Clear the selection/));
+    expect(chosen()).toEqual([]);
+  });
+
+  it('keeps the selection for another sheet, and steps through it alone', async () => {
+    await setup();
+    pickRow('12');
+    pickRow('16');
+    key('ArrowRight');
+    expect(next()).toBe('12');
+    key('ArrowDown');
+    expect(next()).toBe('16');
+    key('ArrowDown');
+    expect(next()).toBe('12');
+    fireEvent.click(screen.getByText('Add 2 selected'));
+    expect(onSheet()).toEqual(['12:0', '16:0']);
+  });
+
+  it('takes a sign the text does not have yet, with its term', async () => {
+    await setup();
+    const box = q<HTMLInputElement>(document, '.fig-type');
+    fireEvent.input(box, { target: { value: '24 spring' } });
+    expect(screen.getByText('not in the text yet')).toBeInTheDocument();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(next()).toBe('24');
+    click(250, 300);
+    expect(onSheet()).toEqual(['24:1']);
+    const row = list().getByText('24').closest('.fig-row');
+    expect(row?.textContent).toContain('spring');
+    // Once the text has it, it is a sign like any other.
+    fireEvent.input(box, { target: { value: '12' } });
+    expect(screen.queryByText('not in the text yet')).toBeNull();
+  });
+});
+
+describe('Figures: reading scans', () => {
+  const scan = (patch = {}): ReadSheet => ({
+    chars: 0,
+    sheet: sheetOf({ unread: true, ...patch }),
+  });
+  const thumbs = () =>
+    [...document.querySelectorAll('.fig-thumb-open')].map((b) => b.getAttribute('aria-label'));
+
+  it('replaces the counted numbers by the ones it reads, and finds the signs', async () => {
+    files['drawings.pdf'] = [scan(), scan()];
+    readings.push({ figs: ['2'], signs: ['14'] }, { figs: ['5'] });
+    await setup();
+    await waitFor(() => expect(thumbs()).toEqual(['Fig. 2', 'Fig. 5']));
+    // Fig. 2 shows 14, which is already printed there, and 16.
+    expect(next()).toBe('16');
+    expect(q<HTMLInputElement>(document, '.fig-name input').value).toBe('2');
+    // Nothing the drafter did, so nothing to undo beyond adding the sheets.
+    key('z', { ctrlKey: true });
+    expect(maybe(document, '.fig-thumb')).toBeNull();
+  });
+
+  it('marks a number that is only counted until it is confirmed', async () => {
+    files['drawings.pdf'] = [scan(), page('')];
+    readings.push({});
+    await setup();
+    await waitFor(() => expect(screen.queryByText(/^Reading sheet/)).toBeNull());
+    expect(thumbs()).toEqual(['Fig. 1?', 'Fig. 2?']);
+    fireEvent.keyDown(q(document, '.fig-name input'), { key: 'Enter' });
+    expect(thumbs()).toEqual(['Fig. 1', 'Fig. 2?']);
+  });
+
+  it('starts nothing for files that say their numbers', async () => {
+    await setup();
+    expect(openReader).not.toHaveBeenCalled();
+  });
+
+  it('takes pages of text out again, but not one that has been worked on', async () => {
+    files['drawings.pdf'] = [scan(), scan(), scan()];
+    let go = () => {};
+    const wait = new Promise<void>((ok) => (go = ok));
+    openReader.mockImplementation(async () => {
+      await wait;
+      return { read: async () => readings.shift(), close: () => {} };
+    });
+    const prose = { figs: [], signs: [], prose: true };
+    readings.push(prose, { figs: ['1'], signs: [], prose: false }, prose);
+    await setup();
+    type('10');
+    click(250, 300);
+    await act(async () => go());
+    await waitFor(() => expect(thumbs()).toHaveLength(2));
+    expect(onSheet()).toEqual(['10:1']);
+    fireEvent.click(screen.getByText('Add anyway'));
+    expect(thumbs()).toHaveLength(3);
+  });
+
+  it('goes on after a sheet it cannot read, and says when it cannot read at all', async () => {
+    files['drawings.pdf'] = [scan(), scan()];
+    readings.push(new Error('no'), { figs: ['3'] });
+    const { unmount } = await setup();
+    await waitFor(() => expect(thumbs()).toEqual(['Fig. 1?', 'Fig. 3']));
+    unmount();
+    openReader.mockRejectedValue(new Error('offline'));
+    await setup();
+    expect(await screen.findByText(/could not be read off the scans/)).toBeInTheDocument();
+    expect(thumbs()).toEqual(['Fig. 1?', 'Fig. 2?']);
   });
 });
 

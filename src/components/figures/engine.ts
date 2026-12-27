@@ -2,11 +2,13 @@ import { buildInk, inkCells } from '../../logic/figures/autoPlace.ts';
 import { figFromName, figsInText } from '../../logic/figures/figureRefs.ts';
 import { layOutImage } from '../../logic/figures/imageSheet.ts';
 import { jpegOrientation } from '../../logic/figures/jpeg.ts';
+import { PROSE_CHARS } from '../../logic/figures/model.ts';
 import { isSignToken } from '../../logic/constants.ts';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { InkMap } from '../../logic/figures/autoPlace.ts';
 import type { Raster } from '../../logic/figures/exportPdf.ts';
 import type { NewSheet, Sheet } from '../../logic/figures/model.ts';
+import type { Grey } from '../../logic/figures/textBoxes.ts';
 
 // ── READING AND DRAWING THE UPLOADED FILES ───────────────────────────────────
 // The only module that imports PDF.js, and everything about the figures that
@@ -77,6 +79,15 @@ export interface ReadSheet {
   chars: number;
 }
 
+/** Whether the page carries text nobody sees: what a scanner made of its picture,
+ *  so that it can be searched. It is often wrong on a drawing ("Fig. 56" for 5G),
+ *  and we can do better. */
+async function hasHiddenText(page: PDFPageProxy): Promise<boolean> {
+  const { OPS } = await loadPdfJs();
+  const { fnArray, argsArray } = await page.getOperatorList();
+  return fnArray.some((op, i) => op === OPS.setTextRenderingMode && argsArray[i]?.[0] === 3);
+}
+
 /** Turn an uploaded file into sheets. Rejects when it cannot be read. */
 export async function readSource(src: FigSource): Promise<ReadSheet[]> {
   if (src.kind === 'image') {
@@ -84,7 +95,8 @@ export async function readSource(src: FigSource): Promise<ReadSheet[]> {
     // An SVG without a size reports 0; any shape will do, it scales.
     const layout = layOutImage(img.naturalWidth || 1000, img.naturalHeight || 1000);
     const figs = figFromName(src.name);
-    return [{ sheet: { src: src.id, page: 0, ...layout, figs, printed: [] }, chars: 0 }];
+    const sheet = { src: src.id, page: 0, ...layout, figs, printed: [], unread: true };
+    return [{ sheet, chars: 0 }];
   }
   const pdf = await openPdf(src);
   const read = async (page: number): Promise<ReadSheet> => {
@@ -93,6 +105,9 @@ export async function readSource(src: FigSource): Promise<ReadSheet[]> {
     const { items } = await p.getTextContent();
     const words = items.flatMap((i) => ('str' in i && i.str.trim() ? [i.str.trim()] : []));
     const text = words.join(' ');
+    const figs = figsInText(text).join(', ');
+    const drawing = text.length <= PROSE_CHARS;
+    const scan = drawing && !!text && (await hasHiddenText(p));
     return {
       chars: text.length,
       sheet: {
@@ -102,8 +117,12 @@ export async function readSource(src: FigSource): Promise<ReadSheet[]> {
         h: v.height,
         matrix: [...v.transform],
         image: null,
-        figs: figsInText(text).join(', '),
-        printed: [...new Set(words.filter(isSignToken))],
+        figs,
+        printed: scan ? [] : [...new Set(words.filter(isSignToken))],
+        // A scan, or a drawing whose letters are lines: the number is there to see
+        // and not in the text.
+        ...(drawing && (scan || !figs) && { unread: true }),
+        ...(scan && figs && { from: 'scan' as const }),
       },
     };
   };
@@ -150,6 +169,22 @@ const pixels = (canvas: HTMLCanvasElement): ImageData => {
   if (!ctx) throw new Error('no canvas');
   return ctx.getImageData(0, 0, canvas.width, canvas.height);
 };
+
+/** What a scan is read at: about 300 dpi on A4, which is what drawings are scanned
+ *  at. Drawn smaller, single strokes of a caption start to go missing. */
+const SCAN_SIDE = 3300;
+
+/** The sheet as brightness, for reading what is written on it (ocr.ts). */
+export async function greySheet(src: FigSource, sheet: Sheet): Promise<Grey> {
+  const canvas = await renderSheet(src, sheet, SCAN_SIDE / Math.max(sheet.w, sheet.h));
+  const { data, width: w, height: h } = pixels(canvas);
+  const out = new Uint8Array(w * h);
+  for (let i = 0, o = 0; o < out.length; i += 4)
+    out[o++] = ((data[i] ?? 0) * 77 + (data[i + 1] ?? 0) * 150 + (data[i + 2] ?? 0) * 29) >> 8;
+  // Its memory now, not when the garbage collector gets to it.
+  canvas.width = canvas.height = 0;
+  return { data: out, w, h };
+}
 
 const inks = new Map<string, Promise<InkMap>>();
 

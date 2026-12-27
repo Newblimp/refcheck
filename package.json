@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "fflate": "^0.8.3",
+    "onnxruntime-web": "1.31.1",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "4.10.38",
     "preact": "^10.29.8"

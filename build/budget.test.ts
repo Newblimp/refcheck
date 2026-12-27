@@ -82,6 +82,17 @@ describe('checkBudget', () => {
     expect(failures[0]).toMatch(/PDF libraries/);
   });
 
+  it('counts what reads scans on its own: only those who open one fetch it', () => {
+    const scan = [
+      { name: 'assets/ocr-runtime-x.bin', gzip: 3800 * K },
+      { name: 'assets/ocr.worker-x.js', gzip: 30 * K },
+    ];
+    const res = checkBudget([...files, ...scan], BUDGETS);
+    expect(res).toMatchObject({ critical: 44 * K, total: 62 * K, engine: 0, scan: 3830 * K });
+    const { failures } = checkBudget([...files, ...scan], { ...BUDGETS, scan: K });
+    expect(failures).toEqual([expect.stringMatching(/reading scans/)]);
+  });
+
   it('reports both budgets when both are blown', () => {
     expect(checkBudget(files, { ...BUDGETS, critical: 1, total: 1 }).failures).toHaveLength(2);
   });

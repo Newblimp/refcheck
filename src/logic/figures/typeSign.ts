@@ -1,4 +1,5 @@
 import { isSignToken } from '../constants.ts';
+import { parseRefList } from '../refListParse.ts';
 
 // ── TYPING A SIGN WITHOUT A FIELD ────────────────────────────────────────────
 // Over a figure the hand is on the mouse and the other one on the keyboard, so a
@@ -47,4 +48,13 @@ export function typeKey(prev: Typed | null, key: string, now: number): Typed | n
 export function asSign(raw: string): string | null {
   const s = raw.trim();
   return isSignToken(s) ? s : null;
+}
+
+/** A sign with, perhaps, its term: "24", "24 spring", "24: spring". For one that
+ *  is not in the text yet, the term is what makes it recognisable in the list. */
+export function asEntry(raw: string): { sign: string; term?: string } | null {
+  const sign = asSign(raw);
+  if (sign) return { sign };
+  const [entry, more] = parseRefList(raw).entries;
+  return entry && !more ? { sign: entry.sign, term: entry.term } : null;
 }
