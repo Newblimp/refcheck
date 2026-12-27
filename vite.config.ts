@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { swPrecachePlugin } from './build/swPrecache.ts';
 import { inlineCssPlugin } from './build/inlineCss.ts';
+import { gzipAssetPlugin } from './build/gzipAsset.ts';
 
 // Defaults to a root-domain deploy (Cloudflare Workers/Pages, or any host that
 // serves the app at "/"). GitHub Pages serves a project site instead, at
@@ -26,7 +27,9 @@ export default defineConfig({
   // no React.lazy, no flushSync, no concurrent features. The 668-test suite runs
   // through this same config, so it is the gate on the swap rather than an
   // afterthought.
-  plugins: [preact(), inlineCssPlugin(), swPrecachePlugin()],
+  plugins: [preact(), gzipAssetPlugin(), inlineCssPlugin(), swPrecachePlugin()],
+  // The one worker built here reads scanned figures (figures/ocr.worker.ts).
+  worker: { format: 'es', plugins: () => [gzipAssetPlugin()] },
   // Declared here rather than left to @preact/preset-vite, which does not apply
   // its aliases under Vitest — the app would run on preact while the tests drove
   // the real react-dom, and the two runtimes cannot share a component tree.

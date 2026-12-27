@@ -1,4 +1,7 @@
+import { settle } from './captions.ts';
+import { figNumbers } from './figureRefs.ts';
 import type { Box, Pt } from './geometry.ts';
+import type { SheetReading } from './readSheet.ts';
 
 // ── FIGURE DOCUMENT ──────────────────────────────────────────────────────────
 // What the drafter has built: an ordered list of sheets, each with the signs
@@ -40,7 +43,16 @@ export interface Sheet {
   image: Box | null;
   /** The figure numbers on it, as written: "1", "2a, 2b". */
   figs: string;
-  /** Signs already printed in the drawing (from the PDF's own text). */
+  /** How `figs` came about. Absent when the file itself says so. `count`: nobody
+   *  knows, it is the sheet's turn. `scan`: read off the picture (while the sheet is
+   *  `unread`, by whoever scanned it). */
+  from?: 'count' | 'scan' | 'drafter';
+  /** For `scan`: the numbers as read. What `figs` says also depends on what the
+   *  other sheets turn out to say — see settle(). */
+  read?: string[];
+  /** The picture has yet to be read (components/figures/useReading.ts). */
+  unread?: boolean;
+  /** Signs already printed in the drawing. */
   printed: string[];
   labels: FigLabel[];
 }
@@ -68,6 +80,9 @@ export const EMPTY_DOC: FigDoc = {
   seq: 0,
 };
 
+/** A page with more characters of text than this is prose, not a drawing. */
+export const PROSE_CHARS = 1200;
+
 /** Waiting for its leader line. */
 export const isLoose = (l: FigLabel): boolean => l.leader !== 'none' && l.tips.length === 0;
 
@@ -78,18 +93,40 @@ export type NewSheet = Omit<Sheet, 'id' | 'labels'>;
 export type NewLabel = Omit<FigLabel, 'id'>;
 export type LabelPatch = Partial<Omit<FigLabel, 'id'>>;
 
+/**
+ * Number the sheets nobody knows the number of by their neighbours: that is how
+ * drawings are filed. A number that stands on another sheet is not given twice;
+ * the sheet goes without rather than claim it.
+ */
+function count(sheets: Sheet[]): Sheet[] {
+  const leading = (s: Sheet) => figNumbers(s.figs).map((n) => parseInt(n, 10));
+  const taken = new Set(sheets.flatMap((s) => (s.from === 'count' ? [] : leading(s))));
+  let last = 0;
+  return sheets.map((s) => {
+    if (s.from !== 'count') {
+      last = Math.max(last, ...leading(s));
+      return s;
+    }
+    const free = !taken.has(last + 1);
+    const figs = free ? String(++last) : '';
+    return figs === s.figs ? s : { ...s, figs };
+  });
+}
+
 export function addSheets(doc: FigDoc, sheets: NewSheet[]): FigDoc {
   let seq = doc.seq;
-  return {
-    ...doc,
-    sheets: [...doc.sheets, ...sheets.map((s) => ({ ...s, id: ++seq, labels: [] }))],
-    seq,
-  };
+  const made = sheets.map((s): Sheet => ({
+    ...s,
+    ...(s.figs ? {} : { from: 'count' }),
+    id: ++seq,
+    labels: [],
+  }));
+  return { ...doc, sheets: count([...doc.sheets, ...made]), seq };
 }
 
 export const removeSheet = (doc: FigDoc, id: number): FigDoc => ({
   ...doc,
-  sheets: doc.sheets.filter((s) => s.id !== id),
+  sheets: count(doc.sheets.filter((s) => s.id !== id)),
 });
 
 const onSheet = (doc: FigDoc, id: number, fn: (s: Sheet) => Sheet): FigDoc => ({
@@ -97,8 +134,14 @@ const onSheet = (doc: FigDoc, id: number, fn: (s: Sheet) => Sheet): FigDoc => ({
   sheets: doc.sheets.map((s) => (s.id === id ? fn(s) : s)),
 });
 
-export const setFigs = (doc: FigDoc, id: number, figs: string): FigDoc =>
-  onSheet(doc, id, (s) => ({ ...s, figs }));
+export function setFigs(doc: FigDoc, id: number, figs: string): FigDoc {
+  const { sheets, ...rest } = onSheet(doc, id, ({ read: _, ...s }) => ({
+    ...s,
+    figs,
+    from: 'drafter',
+  }));
+  return { ...rest, sheets: count(sheets) };
+}
 
 export function addLabels(doc: FigDoc, sheet: number, labels: NewLabel[]): FigDoc {
   let seq = doc.seq;
@@ -144,6 +187,28 @@ export interface History {
   future: FigDoc[];
 }
 
+/** Take in what was read off a sheet, or that nothing could be. What the file or
+ *  the drafter said about its number stands. */
+export function applyReading(sheets: Sheet[], id: number, r: SheetReading | null): Sheet[] {
+  const read = sheets.map((s): Sheet => {
+    if (s.id !== id) return s;
+    const { unread: _, ...rest } = s;
+    if (!r) return rest;
+    const printed = [...new Set([...s.printed, ...r.signs])];
+    return r.figs.length && (s.from === 'count' || s.from === 'scan')
+      ? { ...rest, printed, read: r.figs, from: 'scan' }
+      : { ...rest, printed };
+  });
+  // Every sheet read may shed light on another, a counted number on none.
+  const all = settle(read.map((s) => s.read ?? (s.from === 'count' ? [] : figNumbers(s.figs))));
+  return count(
+    read.map((s, i) => {
+      const figs = all[i]?.join(', ') ?? '';
+      return s.read && figs !== s.figs ? { ...s, figs } : s;
+    })
+  );
+}
+
 const MAX_UNDO = 200;
 
 export const startHistory = (now: FigDoc): History => ({ past: [], now, future: [] });
@@ -159,4 +224,29 @@ export function undo(h: History): History {
 export function redo(h: History): History {
   const [next, ...future] = h.future;
   return next ? { past: [...h.past, h.now], now: next, future } : h;
+}
+
+/**
+ * Change the sheets in every state there is to go back to. For what is found out
+ * about a sheet rather than done to it: undo takes back the drafter's last step,
+ * not the reading of a number that happened to arrive after it.
+ */
+export function amend(h: History, change: (sheets: Sheet[]) => Sheet[]): History {
+  // States share the sheets they have in common, and are compared by that.
+  const made = new Map<number, Sheet[]>();
+  const share = (s: Sheet): Sheet => {
+    const known = made.get(s.id) ?? [];
+    const twin = known.find(
+      (k) =>
+        k.labels === s.labels &&
+        k.figs === s.figs &&
+        k.from === s.from &&
+        k.unread === s.unread &&
+        k.printed.join() === s.printed.join()
+    );
+    if (!twin) made.set(s.id, [...known, s]);
+    return twin ?? s;
+  };
+  const on = (d: FigDoc): FigDoc => ({ ...d, sheets: change(d.sheets).map(share) });
+  return { past: h.past.map(on), now: on(h.now), future: h.future.map(on) };
 }

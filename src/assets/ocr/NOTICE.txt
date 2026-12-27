@@ -1,0 +1,12 @@
+search.bin and read.bin: PP-OCRv6 "small" text detection and recognition models,
+Copyright (c) PaddlePaddle Authors / Baidu, licensed under the Apache License,
+Version 2.0 (LICENSE.txt beside this file).
+https://github.com/PaddlePaddle/PaddleOCR
+
+Taken in ONNX form from RapidOCR 3.10.1 (https://pypi.org/project/rapidocr/3.10.1/):
+  PP-OCRv6_det_small.onnx  sha256 090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f
+  PP-OCRv6_rec_small.onnx  sha256 6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884
+
+MODIFIED: the recognition model answers only with the letters, digits and
+punctuation a figure caption or a reference sign can hold; the weights of both are
+stored in 8 bits; both are gzipped. build/ocrModels.py makes them.

@@ -164,4 +164,17 @@ describe('service worker install', () => {
       install(BUILD_A, caches, { failOn: '/refcheck/assets/index-111.js' })
     ).rejects.toThrow(/precache failed/);
   });
+
+  it('carries over what reads scans if it is there, and never fetches it', async () => {
+    const caches = new FakeCacheStorage();
+    const ocr = ['assets/read-111.bin', 'assets/ocr-runtime-222.bin'];
+    const url = '/refcheck/assets/read-111.bin';
+    expect(await install([...BUILD_A, ...ocr], caches)).not.toContain(url);
+    // A scan was opened: the fetch handler kept one of the two.
+    [...caches.stores.values()][0]?.map.set(url, { ok: true, status: 200, url });
+    expect(await install([...BUILD_B, ...ocr], caches)).not.toContain(url);
+    const newest = [...caches.stores.values()].at(-1);
+    expect(newest?.map.has(url)).toBe(true);
+    expect(newest?.map.has('/refcheck/assets/ocr-runtime-222.bin')).toBe(false);
+  });
 });

@@ -27,6 +27,7 @@ import { SheetStrip } from './SheetStrip.tsx';
 import { SignPalette } from './SignPalette.tsx';
 import { Stage } from './Stage.tsx';
 import { useFigures } from './useFigures.ts';
+import { useReading } from './useReading.ts';
 import type { ComponentChildren } from 'preact';
 import type { FigStrings } from '../../figureText.ts';
 import type { Lang } from '../../logic/constants.ts';
@@ -36,6 +37,7 @@ import type { Placement, SignName } from '../../logic/figures/check.ts';
 import type { Pt } from '../../logic/figures/geometry.ts';
 import type { FigDoc, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
 import type { Typed } from '../../logic/figures/typeSign.ts';
+import type { ReadSheet } from './engine.ts';
 import type { Armed, Proposal, Zoom } from './Stage.tsx';
 
 export interface FiguresProps {
@@ -58,7 +60,7 @@ export interface FiguresProps {
 
 /** What the next click places, when the drafter has said so. `off` means they
  *  pressed Escape; null means they have not said, and the queue decides. */
-type Pick = { sign: string } | { label: number } | 'off' | null;
+type Pick = { sign: string; term?: string } | { label: number } | 'off' | null;
 
 interface Notice {
   kind: 'ok' | 'warn' | 'error';
@@ -76,10 +78,10 @@ const LEADER_KEYS: Record<string, Leader> = { l: 'line', a: 'arrow', n: 'none' }
 
 // ── THE FIGURE EDITOR ────────────────────────────────────────────────────────
 // Everything turns on one idea: there is always a NEXT SIGN, and a click puts it
-// where it belongs. The queue decides which one (the signs the description
-// mentions with this figure, in order), typing a number overrides it, and
-// autoPlace.ts decides where the number stands. So the ordinary case costs one
-// click per sign, and every departure from it — another sign, one again, one
+// where it belongs. The queue decides which one (the signs chosen from the list,
+// else those the description mentions with this figure), typing a number overrides
+// it, and autoPlace.ts decides where the number stands. So the ordinary case costs
+// one click per sign, and every departure from it — another sign, one again, one
 // more line, a different place — starts from there rather than from a dialog.
 export function Figures(props: FiguresProps) {
   const { lang, active, onCount } = props;
@@ -96,6 +98,9 @@ export function Figures(props: FiguresProps) {
   const [zoom, setZoom] = useState<Zoom>('fit');
   const zoomNow = useRef(1);
   const [pick, setPick] = useState<Pick>(null);
+  /** Signs chosen from the list, in the order they were clicked: a queue made by
+   *  hand, which comes before the one made from the text. */
+  const [chosen, setChosen] = useState<string[]>([]);
   /** The sign placed last: the queue carries on after it. */
   const [last, setLast] = useState<string | null>(null);
   const [sel, setSel] = useState<{ id: number; picked: boolean } | null>(null);
@@ -108,6 +113,34 @@ export function Figures(props: FiguresProps) {
   useEffect(() => {
     if (ready) onCount(doc.sheets.length);
   }, [ready, doc.sheets.length, onCount]);
+
+  // ── Reading scans ──
+  const proseOut = useRef<ReadSheet[]>([]);
+  const offerProse = (pages: ReadSheet[]) => {
+    proseOut.current = [...proseOut.current, ...pages];
+    const all = proseOut.current;
+    setNotice({
+      kind: 'ok',
+      text: (s) => ({ title: s.proseLeft(all.length) }),
+      action: {
+        label: (s) => s.proseAdd,
+        run: () => {
+          proseOut.current = [];
+          addRead(all);
+          setNotice(null);
+        },
+      },
+    });
+  };
+  const reading = useReading({
+    ready,
+    live: figs.live,
+    sheets: doc.sheets,
+    sources,
+    current: sheet?.id ?? null,
+    learn: figs.learn,
+    onProse: offerProse,
+  });
 
   // ── The check ──
   const text = useMemo(
@@ -132,14 +165,23 @@ export function Figures(props: FiguresProps) {
     [queues]
   );
   const bad = useMemo(() => new Set(check.unknown.map((r) => r.sign)), [check]);
-  const names = useMemo(() => new Map(text.signs.map((s) => [s.sign, s.term])), [text]);
+  /** Terms: the text's, and for signs it does not have, what they were placed with. */
+  const names = useMemo(
+    () =>
+      new Map(
+        [...check.unknown, ...check.placed, ...text.signs].map((s) => [s.sign, s.term] as const)
+      ),
+    [text, check]
+  );
   const isKnown = (sign: string) => text.source === 'none' || text.known.has(sign);
 
   const sheetName = useCallback(
     (id: number) => {
       const i = doc.sheets.findIndex((s) => s.id === id);
-      const f = doc.sheets[i]?.figs.trim();
-      return f ? t.fig(f) : t.sheet(i + 1);
+      const s = doc.sheets[i];
+      const f = s?.figs.trim();
+      // Only counted: say so until somebody has read or confirmed it.
+      return f ? t.fig(f) + (s?.from === 'count' ? '?' : '') : t.sheet(i + 1);
     },
     [doc.sheets, t]
   );
@@ -164,12 +206,13 @@ export function Figures(props: FiguresProps) {
       const label = sheet.labels.find((l) => l.id === pick.label);
       if (label) return { ...arm(label.sign, label.term), label };
     }
-    if (pick && 'sign' in pick) return arm(pick.sign);
+    if (pick && 'sign' in pick) return arm(pick.sign, pick.term ?? names.get(pick.sign));
+    if (chosen[0]) return arm(chosen[0]);
     // Signs already parked on the sheet come before ones that are not there yet.
     const next = nextInQueue(loose.length ? loose : queue.signs, last);
     return next && arm(next.sign, next.term);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sheet, pick, loose, queue, last, names]);
+  }, [sheet, pick, chosen, loose, queue, last, names]);
 
   const source = sheet ? sources.get(sheet.src) : undefined;
   const [ink, setInk] = useState<{ id: number; map: InkMap } | null>(null);
@@ -216,7 +259,8 @@ export function Figures(props: FiguresProps) {
   const advance = (sign: string, id: number | null, keep: boolean) => {
     typed.current = null;
     setLast(sign);
-    setPick(keep ? { sign } : null);
+    setPick(keep ? { sign, term: armed?.term } : null);
+    if (chosen.includes(sign)) setChosen(chosen.filter((s) => s !== sign));
     setSel(id === null ? null : { id, picked: false });
   };
 
@@ -279,10 +323,19 @@ export function Figures(props: FiguresProps) {
   const setSize = (by: number) =>
     edit((d) => ({ ...d, size: Math.min(40, Math.max(6, d.size + by)) }));
 
-  const onArm = useCallback((sign: string) => {
+  const onArm = useCallback((sign: string, term?: string) => {
     typed.current = null;
-    setPick({ sign });
+    setPick({ sign, term });
     setSel(null);
+  }, []);
+  const onChoose = useCallback((signs: string[], on: boolean) => {
+    typed.current = null;
+    setPick(null);
+    setSel(null);
+    setChosen((now) => {
+      const rest = now.filter((s) => !signs.includes(s));
+      return on ? [...now, ...signs.filter((s) => !now.includes(s))] : rest;
+    });
   }, []);
   const onSkip = useCallback((sign: string) => void edit((d) => toggleSkip(d, sign)), [edit]);
   const onRenumber = useCallback(
@@ -332,6 +385,7 @@ export function Figures(props: FiguresProps) {
     );
   };
   const startConnecting = () => {
+    setChosen([]);
     setPick(null);
     setLast(null);
     setSel(null);
@@ -339,6 +393,12 @@ export function Figures(props: FiguresProps) {
   const onDistribute = () => {
     if (!sheet) return;
     edit((d) => park(d, sheet, queue.signs, sheetInk));
+    startConnecting();
+  };
+  const onAddChosen = () => {
+    if (!sheet) return;
+    const signs = chosen.map((sign) => ({ sign, term: names.get(sign) ?? '' }));
+    edit((d) => park(d, sheet, signs, sheetInk));
     startConnecting();
   };
   const fillable = doc.sheets.filter((s) => openCounts.get(s.id));
@@ -362,7 +422,9 @@ export function Figures(props: FiguresProps) {
   const step = (by: number) => {
     // With nothing left to place, step through everything: a sign may well be
     // wanted a second time.
-    const offered: { sign: string }[] = [...loose, ...queue.signs];
+    const offered: { sign: string }[] = chosen.length
+      ? chosen.map((sign) => ({ sign }))
+      : [...loose, ...queue.signs];
     const list = offered.length ? offered : text.signs;
     if (!list.length) return;
     const at = armed ? list.findIndex((x) => x.sign === armed.sign) : -1;
@@ -376,6 +438,7 @@ export function Figures(props: FiguresProps) {
   const take = async (files: File[]) => {
     setBusy('reading');
     setNotice(null);
+    proseOut.current = [];
     const { first, failed, prose } = await addFiles(files);
     setBusy(null);
     if (first !== null) openSheet(first);
@@ -384,18 +447,7 @@ export function Figures(props: FiguresProps) {
         kind: 'error',
         text: (s) => ({ title: s.failed(failed), lines: [s.failedHint] }),
       });
-    else if (prose.length)
-      setNotice({
-        kind: 'ok',
-        text: (s) => ({ title: s.proseLeft(prose.length) }),
-        action: {
-          label: (s) => s.proseAdd,
-          run: () => {
-            addRead(prose);
-            setNotice(null);
-          },
-        },
-      });
+    else if (prose.length) offerProse(prose);
   };
   const takeRef = useRef(take);
   takeRef.current = take;
@@ -537,6 +589,7 @@ export function Figures(props: FiguresProps) {
         case 'Escape':
           typed.current = null;
           setPick('off');
+          setChosen([]);
           setSel(null);
           return true;
         case 'Enter':
@@ -651,6 +704,9 @@ export function Figures(props: FiguresProps) {
         here={sheetName(sheet.id)}
         sheetName={sheetName}
         armed={armed?.sign ?? null}
+        chosen={chosen}
+        onChoose={onChoose}
+        onAddChosen={onAddChosen}
         onArm={onArm}
         onHot={setHot}
         onSkip={onSkip}
@@ -669,9 +725,21 @@ export function Figures(props: FiguresProps) {
               key={sheet.id}
               value={sheet.figs}
               hint={t.figsHint}
+              guess={sheet.from === 'count'}
               onChange={(v) => edit((d) => setFigs(d, sheet.id, v))}
             />
+            {sheet.from === 'count' && !!sheet.figs && <span title={t.countedHint}>?</span>}
           </label>
+          {reading.left > 0 && (
+            <span className="fig-note" role="status" title={t.scanHint}>
+              {t.scanning(reading.total - reading.left + 1, reading.total)}
+            </span>
+          )}
+          {reading.failed && (
+            <span className="fig-note" role="status">
+              {t.scanFailed}
+            </span>
+          )}
           <div className="theme-toggle" role="group" aria-label={t.leaderLbl}>
             {LEADERS.map(({ id, lbl, icon }) => (
               <button
@@ -856,22 +924,36 @@ const Glyph = ({ d }: { d: string }) => (
 function FigsInput({
   value,
   hint,
+  guess,
   onChange,
 }: {
   value: string;
   hint: string;
+  /** Nobody has confirmed it: leaving the field as it is after typing does. */
+  guess: boolean;
   onChange: (v: string) => void;
 }) {
   const [own, setOwn] = useState(value);
-  useEffect(() => setOwn(value), [value]);
+  const [touched, setTouched] = useState(false);
+  // A number read off the scan must not replace what is being typed.
+  useEffect(() => {
+    if (!touched) setOwn(value);
+  }, [value, touched]);
   return (
     <input
       value={own}
       aria-label={hint}
       size={Math.max(3, own.length)}
-      onInput={(e) => setOwn(e.currentTarget.value)}
-      onBlur={() => own.trim() !== value && onChange(own.trim())}
+      onInput={(e) => {
+        setTouched(true);
+        setOwn(e.currentTarget.value);
+      }}
+      onBlur={() => {
+        setTouched(false);
+        if (own.trim() !== value || (guess && touched)) onChange(own.trim());
+      }}
       onKeyDown={(e) => {
+        if (e.key === 'Enter' && guess) onChange(own.trim());
         if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
       }}
     />

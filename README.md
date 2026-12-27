@@ -19,8 +19,10 @@ headings, and edits can be written back into the original file.
 
 **Figures**: add a PDF or images of the drawings and put the reference signs on them. Click an
 element and its number is placed beside it with a leader line or an arrow, and the next sign
-described with that figure is ready; or distribute all of them at once and click the elements
-to connect them. It shows which signs of the text are on no figure yet, warns about signs the
+described with that figure is ready; or distribute all of them, or just the ones selected in the
+list, and click the elements to connect them. A sign that is not in the text yet is typed: `24
+spring`. Figure numbers and signs are read off scanned and handwritten drawings as well, on
+your own computer: no drawing is ever sent anywhere. It shows which signs of the text are on no figure yet, warns about signs the
 text does not contain, and exports the finished figures as one PDF with the original drawings
 untouched underneath.
 
@@ -34,7 +36,8 @@ after the first visit — a service worker precaches the app shell at install ti
 stylesheet is inlined into the page and there are no web fonts, so no network requests
 remain once it's loaded. Opening it takes **43.3 KB over the wire across 3 requests**; the PDF
 libraries behind the figure editor (about 670 KB) follow in the background, once, so that
-figures work offline too.
+figures work offline too. What reads scans (8.2 MB) is fetched, from the same address, when the
+first one is opened, and kept from then on.
 You can also install it (Add to Home Screen / desktop PWA install) for a standalone
 offline app.
 
@@ -70,6 +73,11 @@ Sans with the same widths, under the SIL Open Font License 1.1
 ([licence text](./src/assets/refsign-sans-OFL.txt)). `src/assets/bee.svg` is from Noto Color
 Emoji (Apache-2.0).
 
+Scans are read with the PP-OCRv6 models of
+[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (Apache-2.0), cut down and compressed
+([what was changed](./src/assets/ocr/NOTICE.txt), [licence text](./src/assets/ocr/LICENSE.txt),
+[how](./build/ocrModels.py)), run by ONNX Runtime Web (MIT).
+
 ## Project layout
 
 | Path                           | Purpose                                                                                                                          |
@@ -79,7 +87,7 @@ Emoji (Apache-2.0).
 | `public/manifest.webmanifest`  | PWA manifest (installable / Add to Home Screen)                                                                                  |
 | `src/main.tsx`                 | Mounts the app, registers the service worker                                                                                     |
 | `src/styles.css`               | All styles (CSS custom properties for theming). No web fonts — `--font-ui`/`--font-mono` are system stacks                       |
-| `build/`                       | Build plugins: service-worker precache list, CSS inlining, payload budget                                                        |
+| `build/`                       | Build plugins: service-worker precache list, CSS inlining, asset packing, payload budget                                         |
 | `src/i18n.ts`                  | English/German UI strings                                                                                                        |
 | `src/logic/`                   | Pure, framework-free logic (tokenizer, stemming, extraction, claim graph, `.docx` read/write, reference list) — covered by tests |
 | `src/logic/errorKinds.ts`      | The table of error categories — the one place that knows a category exists                                                       |

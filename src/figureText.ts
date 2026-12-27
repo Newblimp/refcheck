@@ -38,8 +38,21 @@ const en = {
     'There is no description yet, so the signs cannot be checked. Type any number and click where it belongs.',
   fromClaims: 'No description yet — checked against the claims',
   fromList: 'No text yet — checked against your reference list',
-  typePh: 'Any sign…',
-  typeHint: 'Type a sign to place it — over the figure you can just type, without clicking here',
+  typePh: 'New sign, e.g. 24 spring',
+  typeHint:
+    'Type a sign to place it, also one that is not in the text yet: “24” or “24 spring”. Over the figure you can just type the number, without clicking here',
+  chooseAll: (s: string) => `Select all: ${s}`,
+  all: 'all',
+  addChosen: (n: number) => `Add ${n} selected`,
+  addChosenHint:
+    'Puts the selected signs around the drawing at once; then click each element in turn to connect it. Or click the elements right away: the signs are placed in the order you selected them.',
+  clearChosen: 'Clear the selection (Esc)',
+  newSign: 'not in the text yet',
+  countedHint: 'Counted, not read — correct it if it is wrong; Enter confirms it',
+  scanning: (n: number, total: number) => `Reading sheet ${n} of ${total}…`,
+  scanHint:
+    'Figure numbers and signs are read off the drawing on this computer; nothing is uploaded',
+  scanFailed: 'The figure numbers could not be read off the scans; please check them',
   distribute: (n: number) => `Distribute ${n} around the figure`,
   distributeHint:
     'Puts all of them around the drawing at once; then click each element in turn to connect it',
@@ -135,8 +148,21 @@ const de: FigStrings = {
     'Noch keine Beschreibung vorhanden, die Zeichen können nicht geprüft werden. Beliebige Nummer tippen und an die Stelle klicken.',
   fromClaims: 'Noch keine Beschreibung — geprüft gegen die Ansprüche',
   fromList: 'Noch kein Text — geprüft gegen Ihre Bezugszeichenliste',
-  typePh: 'Beliebiges Zeichen…',
-  typeHint: 'Zeichen tippen, um es zu setzen — über der Figur genügt Tippen ohne Klick hierher',
+  typePh: 'Neues Zeichen, z. B. 24 Feder',
+  typeHint:
+    'Zeichen tippen, um es zu setzen, auch eines, das noch nicht im Text steht: „24“ oder „24 Feder“. Über der Figur genügt es, die Zahl zu tippen',
+  chooseAll: (s) => `Alle auswählen: ${s}`,
+  all: 'alle',
+  addChosen: (n) => `${n} ausgewählte hinzufügen`,
+  addChosenHint:
+    'Setzt die ausgewählten Zeichen auf einmal um die Zeichnung; danach der Reihe nach die Elemente anklicken. Oder gleich auf die Elemente klicken: Die Zeichen folgen in der Reihenfolge der Auswahl.',
+  clearChosen: 'Auswahl aufheben (Esc)',
+  newSign: 'noch nicht im Text',
+  countedHint: 'Gezählt, nicht gelesen — bei Bedarf korrigieren; Eingabe bestätigt',
+  scanning: (n, total) => `Blatt ${n} von ${total} wird gelesen…`,
+  scanHint:
+    'Figurennummern und Zeichen werden auf diesem Rechner aus der Zeichnung gelesen; nichts wird hochgeladen',
+  scanFailed: 'Die Figurennummern konnten nicht aus den Scans gelesen werden; bitte prüfen',
   distribute: (n) => `${n} um die Figur verteilen`,
   distributeHint:
     'Setzt alle auf einmal um die Zeichnung; danach der Reihe nach die Elemente anklicken',
