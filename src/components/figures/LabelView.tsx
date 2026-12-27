@@ -1,13 +1,7 @@
 import { memo } from 'react';
-import {
-  CAP,
-  arrowHead,
-  labelBox,
-  leaderGap,
-  leaderStart,
-  lineWidth,
-} from '../../logic/figures/geometry.ts';
+import { CAP, labelBox, leaderGap, leaderLine, lineWidth } from '../../logic/figures/geometry.ts';
 import { isLoose } from '../../logic/figures/model.ts';
+import type { Pt } from '../../logic/figures/geometry.ts';
 import type { FigLabel } from '../../logic/figures/model.ts';
 
 export interface LabelViewProps {
@@ -24,6 +18,8 @@ export interface LabelViewProps {
   /** A preview of what a click would do, not a label yet. */
   ghost?: boolean;
 }
+
+const at = (p: Pt) => `${p.x},${p.y}`;
 
 // ── ONE SIGN ON A FIGURE ─────────────────────────────────────────────────────
 // The black parts are drawn from the same geometry as the PDF (overlay.ts); the
@@ -49,25 +45,17 @@ function LabelViewImpl({ label: l, size, zoom, selected, hot, bad, ghost }: Labe
     <g className={cls} data-label={ghost ? undefined : l.id}>
       {l.leader !== 'none' &&
         l.tips.map((tip, i) => {
-          const from = leaderStart(l.sign, l, size, tip);
-          if (!from) return null;
-          const head = l.leader === 'arrow' ? arrowHead(from, tip, size) : null;
-          const end = head
-            ? { x: (head[1].x + head[2].x) / 2, y: (head[1].y + head[2].y) / 2 }
-            : tip;
+          const line = leaderLine(l.sign, l, size, tip, l.leader === 'arrow');
+          if (!line) return null;
+          const [from, c1, c2, end] = line.curve;
           return (
             <g key={i}>
-              <line
+              <path
                 className="fl-ink"
-                x1={from.x}
-                y1={from.y}
-                x2={end.x}
-                y2={end.y}
+                d={`M${at(from)}C${at(c1)} ${at(c2)} ${at(end)}`}
                 strokeWidth={lineWidth(size)}
               />
-              {head && (
-                <polygon className="fl-head" points={head.map((p) => `${p.x},${p.y}`).join(' ')} />
-              )}
+              {line.head && <polygon className="fl-head" points={line.head.map(at).join(' ')} />}
             </g>
           );
         })}

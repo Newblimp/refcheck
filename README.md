@@ -64,8 +64,9 @@ CI runs `format:check`, `typecheck` and the tests on every push and pull request
 
 ## Third-party material
 
-`src/assets/refsign-sans.ttf`, embedded in exported figures, is a renamed subset of Liberation
-Sans under the SIL Open Font License 1.1
+Exported figures embed Arial from your own computer (Chrome and Edge, after you allow it). Where
+that is not possible they embed `src/assets/refsign-sans.ttf`, a renamed subset of Liberation
+Sans with the same widths, under the SIL Open Font License 1.1
 ([licence text](./src/assets/refsign-sans-OFL.txt)). `src/assets/bee.svg` is from Noto Color
 Emoji (Apache-2.0).
 

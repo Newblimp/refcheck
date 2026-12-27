@@ -21,6 +21,7 @@ import {
   toggleSkip,
 } from '../../logic/figures/model.ts';
 import { asSign, typeKey } from '../../logic/figures/typeSign.ts';
+import { localArial } from './arial.ts';
 import { inkMap, rasterFor } from './engine.ts';
 import { SheetStrip } from './SheetStrip.tsx';
 import { SignPalette } from './SignPalette.tsx';
@@ -67,8 +68,8 @@ interface Notice {
 }
 
 const LEADERS: { id: Leader; lbl: 'leadLine' | 'leadArrow' | 'leadNone'; icon: string }[] = [
-  { id: 'line', lbl: 'leadLine', icon: 'M4 20 20 4' },
-  { id: 'arrow', lbl: 'leadArrow', icon: 'M4 20 19 5M10 4.5h9.5V14' },
+  { id: 'line', lbl: 'leadLine', icon: 'M3 17C11 6 13 18 21 7' },
+  { id: 'arrow', lbl: 'leadArrow', icon: 'M3 19C10 8 12 17 20 6M12.5 5.5 20 6l-.5 7.5' },
   { id: 'none', lbl: 'leadNone', icon: 'M8 8l8 8M16 8l-8 8' },
 ];
 const LEADER_KEYS: Record<string, Leader> = { l: 'line', a: 'arrow', n: 'none' };
@@ -193,7 +194,13 @@ export function Figures(props: FiguresProps) {
       const leader = bare ? 'none' : doc.leader;
       if (leader === 'none') return { at, tips: [], leader, swap: null };
       const { label } = armed;
-      const s = { sheet, ink: sheetInk, size, labels: sheet.labels.filter((l) => l !== label) };
+      const s = {
+        sheet,
+        ink: sheetInk,
+        size,
+        labels: sheet.labels.filter((l) => l !== label),
+        arrow: leader === 'arrow',
+      };
       if (!label) return { at: bestSpot(s, armed.sign, at), tips: [at], leader, swap: null };
       // Moved by hand, it stays where it was put.
       const c = label.auto
@@ -413,8 +420,15 @@ export function Figures(props: FiguresProps) {
   const doExport = async () => {
     if (!doc.sheets.length || busy) return;
     setBusy('exporting');
+    // The first export makes the browser ask about local fonts. Say what for, as
+    // soon as it is clear that this is what we are waiting for.
+    const asking = setTimeout(
+      () => setNotice({ kind: 'ok', text: (s) => ({ title: s.askArial }) }),
+      500
+    );
     try {
-      const [{ exportFigures }, font] = await Promise.all([
+      const [arial, { exportFigures }, font] = await Promise.all([
+        localArial().finally(() => clearTimeout(asking)),
         loadExport(),
         fetch(fontUrl).then((r) => r.arrayBuffer()),
       ]);
@@ -424,9 +438,10 @@ export function Figures(props: FiguresProps) {
         const src = sources.get(id);
         if (src) pdfs.set(id, new Uint8Array(await src.blob.arrayBuffer()));
       }
-      const { bytes, rasterized } = await exportFigures({
+      const out = await exportFigures({
         doc,
         pdfs,
+        arial,
         font: new Uint8Array(font),
         raster: (s) => {
           const src = sources.get(s.src);
@@ -438,7 +453,7 @@ export function Figures(props: FiguresProps) {
       const from = doc.sheets.find((s) => !s.image);
       const base = from && sources.get(from.src)?.name.replace(/\.[^.]+$/, '');
       const name = `${base || 'figures'}-signs.pdf`;
-      download(bytes, name, 'application/pdf');
+      download(out.bytes, name, 'application/pdf');
       const gaps = {
         missing: check.missing.map((s) => s.sign),
         unknown: check.unknown.map((s) => s.sign),
@@ -450,7 +465,8 @@ export function Figures(props: FiguresProps) {
           title: s.exported(name),
           lines: [
             ...s.exportGaps(gaps),
-            ...(rasterized.length ? [s.exportRaster(rasterized.map(sheetName))] : []),
+            ...(out.rasterized.length ? [s.exportRaster(out.rasterized.map(sheetName))] : []),
+            ...(out.arial ? [] : [s.exportNoArial]),
           ],
         }),
       });

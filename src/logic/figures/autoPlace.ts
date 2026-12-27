@@ -2,12 +2,13 @@ import {
   boxesOverlap,
   dist,
   labelBox,
-  leaderStart,
-  segmentHitsBox,
-  segmentsCross,
+  leaderLine,
+  pathHitsBox,
+  pathOf,
+  pathsCross,
   sheetScale,
 } from './geometry.ts';
-import type { Box, Pt } from './geometry.ts';
+import type { Box, Path, Pt } from './geometry.ts';
 import type { FigLabel, Sheet } from './model.ts';
 
 // ── WHERE A NUMBER GOES ──────────────────────────────────────────────────────
@@ -177,29 +178,32 @@ export const inkIn = (m: InkMap | null, b: Box): number => (m ? areaSum(m, m.ink
 const enclosed = (m: InkMap | null, b: Box): boolean => !!m && areaSum(m, m.inside, b) > 0;
 
 /** How many separate strokes a line passes over. */
-function strokesCrossed(m: InkMap | null, a: Pt, b: Pt): number {
+function strokesCrossed(m: InkMap | null, path: Pt[]): number {
   if (!m) return 0;
-  const n = Math.ceil(dist(a, b) / m.cell);
   let count = 0;
   let on = false;
-  for (let i = 0; i <= n; i++) {
-    const k = n ? i / n : 0;
-    const x = Math.floor((a.x + (b.x - a.x) * k) / m.cell);
-    const y = Math.floor((a.y + (b.y - a.y) * k) / m.cell);
-    const hit =
-      x >= 0 &&
-      y >= 0 &&
-      x < m.w &&
-      y < m.h &&
-      inkIn(m, {
-        x0: x * m.cell,
-        y0: y * m.cell,
-        x1: (x + 1) * m.cell,
-        y1: (y + 1) * m.cell,
-      }) > 0;
-    if (hit && !on) count++;
-    on = hit;
-  }
+  path.forEach((b, j) => {
+    const a = path[j - 1];
+    if (!a) return;
+    const n = Math.max(1, Math.ceil(dist(a, b) / m.cell));
+    for (let i = 0; i < n; i++) {
+      const x = Math.floor((a.x + ((b.x - a.x) * i) / n) / m.cell);
+      const y = Math.floor((a.y + ((b.y - a.y) * i) / n) / m.cell);
+      const hit =
+        x >= 0 &&
+        y >= 0 &&
+        x < m.w &&
+        y < m.h &&
+        inkIn(m, {
+          x0: x * m.cell,
+          y0: y * m.cell,
+          x1: (x + 1) * m.cell,
+          y1: (y + 1) * m.cell,
+        }) > 0;
+      if (hit && !on) count++;
+      on = hit;
+    }
+  });
   return count;
 }
 
@@ -211,20 +215,42 @@ export interface Surroundings {
   size: number;
   /** The labels to avoid — without the one being placed. */
   labels: FigLabel[];
+  /** The one being placed points with an arrow. */
+  arrow?: boolean;
 }
 
 /** The label size of a sheet: the document's, scaled up on oversize paper. */
 export const sizeOn = (sheet: Pick<Sheet, 'w' | 'h'>, size: number): number =>
   size * sheetScale(sheet.w, sheet.h);
 
-/** Cost of a leader line, in the same unit as its length. */
-function leaderCost(s: Surroundings, at: Pt, sign: string, target: Pt): number {
-  const from = leaderStart(sign, at, s.size, target) ?? at;
-  let cost = strokesCrossed(s.ink, from, target) * s.size * 0.4;
+/** The leaders of a label already on the sheet. Kept, because a preview asks for
+ *  them a few hundred times per pointer move and labels are never modified. */
+const drawn = new WeakMap<FigLabel, { size: number; paths: Path[] }>();
+function leadersOf(l: FigLabel, size: number): Path[] {
+  let known = drawn.get(l);
+  if (known?.size !== size) {
+    const paths = l.tips.flatMap((t) => {
+      const line =
+        l.leader === 'none' ? null : leaderLine(l.sign, l, size, t, l.leader === 'arrow');
+      return line ? [pathOf(line)] : [];
+    });
+    known = { size, paths };
+    drawn.set(l, known);
+  }
+  return known.paths;
+}
+
+/** Cost of a leader line, in the same unit as its length. Past `limit` the place
+ *  is lost anyway, so counting stops there. */
+function leaderCost(s: Surroundings, at: Pt, sign: string, target: Pt, limit = Infinity): number {
+  const line = leaderLine(sign, at, s.size, target, s.arrow);
+  if (!line) return 0;
+  const path = pathOf(line);
+  let cost = strokesCrossed(s.ink, path.pts) * s.size * 0.4;
   for (const l of s.labels) {
-    if (segmentHitsBox(from, target, labelBox(l.sign, l, s.size, s.size * 0.15)))
-      cost += s.size * 20;
-    for (const t of l.tips) if (segmentsCross(from, target, l, t)) cost += s.size * 20;
+    if (cost > limit) break;
+    if (pathHitsBox(path, labelBox(l.sign, l, s.size, s.size * 0.15))) cost += s.size * 20;
+    for (const other of leadersOf(l, s.size)) if (pathsCross(path, other)) cost += s.size * 20;
   }
   return cost;
 }
@@ -241,7 +267,7 @@ function isClear(s: Surroundings, sign: string, at: Pt): boolean {
     s.labels.every(
       (l) =>
         !boxesOverlap(box, labelBox(l.sign, l, s.size, s.size * 0.2)) &&
-        l.tips.every((t) => !segmentHitsBox(l, t, box))
+        leadersOf(l, s.size).every((path) => !pathHitsBox(path, box))
     )
   );
 }
@@ -255,6 +281,9 @@ const ANGLES = Array.from({ length: 24 }, (_, i) => ((-45 + i * 15) * Math.PI) /
 export function bestSpot(s: Surroundings, sign: string, target: Pt): Pt {
   const { size, sheet } = s;
   const step = size * 0.5;
+  // Room enough for the leader to swing; any shorter and it is a mere tick. The
+  // head of an arrow takes up some of it.
+  const nearest = size * (s.arrow ? 4 : 2.8);
   const reach = Math.hypot(sheet.w, sheet.h);
   let best: Pt | null = null;
   let bestCost = Infinity;
@@ -262,15 +291,18 @@ export function bestSpot(s: Surroundings, sign: string, target: Pt): Pt {
     const ux = Math.cos(a);
     const uy = Math.sin(a);
     const onAxis = Math.abs(ux) < 0.1 || Math.abs(uy) < 0.1 ? size * 1.5 : 0;
-    for (let r = size * 2.2; r < reach && r + onAxis < bestCost; r += step) {
+    for (let r = nearest; r < reach && r + onAxis < bestCost; r += step) {
       const at = { x: target.x + ux * r, y: target.y + uy * r };
       if (at.x < 0 || at.y < 0 || at.x > sheet.w || at.y > sheet.h) break;
       if (!isClear(s, sign, at)) continue;
       const within = enclosed(s.ink, labelBox(sign, at, size));
-      const cost = r + onAxis + (within ? size * 8 : 0) + leaderCost(s, at, sign, target);
-      if (cost < bestCost) {
-        bestCost = cost;
-        best = at;
+      const base = r + onAxis + (within ? size * 8 : 0);
+      if (base < bestCost) {
+        const cost = base + leaderCost(s, at, sign, target, bestCost - base);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = at;
+        }
       }
       // Going further out only gets longer — unless this was a hollow part and
       // the open paper beyond it is still worth reaching.
@@ -366,12 +398,17 @@ export interface Connection {
 export function connectParked(s: Surroundings, label: FigLabel, target: Pt): Connection {
   const parked = s.labels.filter((l) => l.auto && l.tips.length === 0);
   const fixed: Surroundings = { ...s, labels: s.labels.filter((l) => !parked.includes(l)) };
-  const cost = (p: Pt) => dist(p, target) + leaderCost(fixed, p, label.sign, target);
+  const cost = (p: Pt, limit?: number) => {
+    const d = dist(p, target);
+    return limit !== undefined && d > limit
+      ? d
+      : d + leaderCost(fixed, p, label.sign, target, limit === undefined ? limit : limit - d);
+  };
 
   let best: Connection = { at: { x: label.x, y: label.y }, swap: null };
   let bestCost = cost(best.at);
   for (const p of parked) {
-    const c = cost(p);
+    const c = cost(p, bestCost);
     if (c < bestCost) {
       bestCost = c;
       best = { at: { x: p.x, y: p.y }, swap: { id: p.id, at: { x: label.x, y: label.y } } };
@@ -382,7 +419,7 @@ export function connectParked(s: Surroundings, label: FigLabel, target: Pt): Con
   const near = bestSpot(s, label.sign, target);
   const spots = [...parkingSpots(s, 48, label.sign), near];
   for (const p of spots) {
-    const c = cost(p) + (p === near ? s.size * 6 : 0);
+    const c = cost(p, bestCost) + (p === near ? s.size * 6 : 0);
     if (c < bestCost) {
       bestCost = c;
       best = { at: p, swap: null };

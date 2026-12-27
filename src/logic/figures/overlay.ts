@@ -1,4 +1,4 @@
-import { CAP, arrowHead, leaderStart, lineWidth, textWidth } from './geometry.ts';
+import { CAP, leaderLine, lineWidth, textWidth } from './geometry.ts';
 import type { Pt } from './geometry.ts';
 import type { FigLabel } from './model.ts';
 
@@ -41,16 +41,13 @@ export function overlayOps(
   for (const l of labels) {
     if (l.leader === 'none') continue;
     for (const tip of l.tips) {
-      const from = leaderStart(l.sign, l, size, tip);
-      if (!from) continue;
-      if (l.leader === 'arrow') {
-        const [p, a, b] = arrowHead(from, tip, size);
-        // The line stops at the base of the head, or its square end would show
-        // past the point.
-        const foot = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        out.push(`${at(from)} m ${at(foot)} l S`);
-        out.push(`${at(p)} m ${at(a)} l ${at(b)} l h f`);
-      } else out.push(`${at(from)} m ${at(tip)} l S`);
+      const line = leaderLine(l.sign, l, size, tip, l.leader === 'arrow');
+      if (!line) continue;
+      const [from, c1, c2, end] = line.curve;
+      out.push(`${at(from)} m ${at(c1)} ${at(c2)} ${at(end)} c S`);
+      if (!line.head) continue;
+      const [p, a, b] = line.head;
+      out.push(`${at(p)} m ${at(a)} l ${at(b)} l h f`);
     }
   }
   out.push(`BT /${font} ${n(size)} Tf`);

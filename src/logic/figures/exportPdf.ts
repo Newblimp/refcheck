@@ -1,10 +1,11 @@
 import { zlibSync } from 'fflate';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { CAP, glyphWidth } from './geometry.ts';
 import { sizeOn } from './autoPlace.ts';
 import { overlayOps, PRIME_CODE } from './overlay.ts';
+import { cutDown } from './ttf.ts';
 import type { PDFPage, PDFRef } from 'pdf-lib';
 import type { FigDoc, Sheet } from './model.ts';
+import type { Face } from './ttf.ts';
 
 // ── WRITING THE FIGURES ──────────────────────────────────────────────────────
 // The only module that imports pdf-lib. An uploaded PDF page is COPIED, not
@@ -24,7 +25,9 @@ export interface ExportInput {
   doc: Pick<FigDoc, 'sheets' | 'size'>;
   /** The uploaded PDFs, by Sheet.src. */
   pdfs: Map<string, Uint8Array>;
-  /** The embedded face (assets/refsign-sans.ttf). */
+  /** Arial as found on this computer, if it was. */
+  arial: Uint8Array | null;
+  /** The face to embed otherwise (assets/refsign-sans.ttf). */
   font: Uint8Array;
   /** The picture of a sheet: an uploaded image, or a rendering of the whole
    *  sheet for a PDF page that could not be copied. */
@@ -35,23 +38,26 @@ export interface ExportOutput {
   bytes: Uint8Array;
   /** Ids of PDF sheets that had to be written as pictures (encrypted files). */
   rasterized: number[];
+  /** Whether the signs are set in Arial proper. */
+  arial: boolean;
 }
 
-/** Embed the face as a simple TrueType font. pdf-lib only embeds custom fonts
+/** Embed a face as a simple TrueType font. pdf-lib only embeds custom fonts
  *  through fontkit, which is several times the size of this whole feature. */
-function embedFont(doc: PDFDocument, bytes: Uint8Array): PDFRef {
+function embedFont(doc: PDFDocument, face: Face, name: string): PDFRef {
   const ctx = doc.context;
-  const file = ctx.register(ctx.flateStream(bytes, { Length1: bytes.length }));
+  const file = ctx.register(ctx.flateStream(face.bytes, { Length1: face.bytes.length }));
   const descriptor = ctx.register(
     ctx.obj({
       Type: 'FontDescriptor',
-      FontName: 'RFSIGN+RefSignSans',
+      FontName: name,
       Flags: 32,
-      FontBBox: [-24, -208, 940, 725],
+      FontBBox: face.bbox,
       ItalicAngle: 0,
+      // The same in both faces: one was made to replace the other.
       Ascent: 905,
       Descent: -212,
-      CapHeight: CAP * 1000,
+      CapHeight: 716,
       StemV: 80,
       FontFile2: file,
     })
@@ -62,10 +68,10 @@ function embedFont(doc: PDFDocument, bytes: Uint8Array): PDFRef {
     ctx.obj({
       Type: 'Font',
       Subtype: 'TrueType',
-      BaseFont: 'RFSIGN+RefSignSans',
+      BaseFont: name,
       FirstChar: 1,
       LastChar: chars.length,
-      Widths: chars.map(glyphWidth),
+      Widths: chars.map((c) => face.widths.get(c) ?? 0),
       Encoding: {
         Type: 'Encoding',
         BaseEncoding: 'WinAnsiEncoding',
@@ -74,6 +80,17 @@ function embedFont(doc: PDFDocument, bytes: Uint8Array): PDFRef {
       FontDescriptor: descriptor,
     })
   );
+}
+
+/** Arial if there is one and it can be used, else the face the app brings. */
+function embedSignFont(doc: PDFDocument, input: ExportInput): { font: PDFRef; arial: boolean } {
+  if (input.arial)
+    try {
+      return { font: embedFont(doc, cutDown(input.arial), 'RFSIGN+ArialMT'), arial: true };
+    } catch {
+      // An unusual file under that name; the other face has the same widths.
+    }
+  return { font: embedFont(doc, cutDown(input.font), 'RFSIGN+RefSignSans'), arial: false };
 }
 
 function write(page: PDFPage, ops: string): void {
@@ -107,7 +124,7 @@ export async function exportFigures(input: ExportInput): Promise<ExportOutput> {
   const { doc: figs, pdfs, raster } = input;
   const out = await PDFDocument.create();
   out.setCreator('RefSign Checker');
-  const font = embedFont(out, input.font);
+  const { font, arial } = embedSignFont(out, input);
 
   // Copy all wanted pages of a file in one go: pages of one file share fonts and
   // images, and copying page by page would write each of them once per page.
@@ -144,5 +161,5 @@ export async function exportFigures(input: ExportInput): Promise<ExportOutput> {
     const key = page.node.newFontDictionary('RefSign', font).decodeText();
     write(page, overlayOps(sheet.labels, sizeOn(sheet, figs.size), matrix, key));
   }
-  return { bytes: await out.save(), rasterized };
+  return { bytes: await out.save(), rasterized, arial };
 }

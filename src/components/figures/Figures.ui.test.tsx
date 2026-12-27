@@ -32,7 +32,11 @@ vi.mock('./store.ts', () => ({
   saveSources: vi.fn(async () => {}),
 }));
 const exportFigures = vi.hoisted(() =>
-  vi.fn(async (_job: { doc: FigDoc }) => ({ bytes: new Uint8Array(4), rasterized: [] }))
+  vi.fn(async (_job: { doc: FigDoc; arial: Uint8Array | null }) => ({
+    bytes: new Uint8Array(4),
+    rasterized: [],
+    arial: !!_job.arial,
+  }))
 );
 vi.mock('../../logic/figures/exportPdf.ts', () => ({ exportFigures }));
 
@@ -377,6 +381,19 @@ describe('Figures: undo, saving and export', () => {
     const said = banner.closest('.imp-banner')?.textContent;
     expect(said).toContain('on no figure: 12, 14, 16');
     expect(said).toContain('not in the text: 99');
+  });
+
+  it('embeds Arial where the browser hands it over, and says when it could not', async () => {
+    await setup();
+    fireEvent.click(screen.getByText('Export PDF'));
+    const note = /Arial could not be read/;
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    const blob = async () => ({ arrayBuffer: async () => new ArrayBuffer(8) });
+    vi.stubGlobal('queryLocalFonts', async () => [{ postscriptName: 'ArialMT', blob }]);
+    fireEvent.click(screen.getByText('Export PDF'));
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+    expect(exportFigures.mock.lastCall?.[0].arial).toHaveLength(8);
+    vi.unstubAllGlobals();
   });
 
   it('reports a failed export and can try again', async () => {

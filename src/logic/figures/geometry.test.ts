@@ -6,9 +6,14 @@ import {
   digitMm,
   dist,
   glyphWidth,
+  flatten,
   inBox,
   labelBox,
+  leaderLine,
   leaderStart,
+  pathHitsBox,
+  pathOf,
+  pathsCross,
   segmentHitsBox,
   segmentsCross,
   sheetScale,
@@ -82,8 +87,59 @@ describe('figure geometry', () => {
     expect(leaderStart('10', { x: 100, y: 100 }, 14, { x: 102, y: 101 })).toBeNull();
   });
 
+  it('swings the leader into an S: to one side of the straight way, then the other', () => {
+    for (let deg = 0; deg < 360; deg += 10) {
+      const at = { x: 100, y: 100 };
+      const tip = {
+        x: 100 + 90 * Math.cos((deg * Math.PI) / 180),
+        y: 100 + 90 * Math.sin((deg * Math.PI) / 180),
+      };
+      const line = must(leaderLine('10', at, 14, tip));
+      const { curve } = line;
+      const [from, , , end] = curve;
+      expect(end).toEqual(tip);
+      const off = flatten(curve).map(
+        (p) =>
+          ((tip.x - from.x) * (p.y - from.y) - (tip.y - from.y) * (p.x - from.x)) / dist(from, tip)
+      );
+      expect(Math.abs(off[2]), `${deg}°`).toBeGreaterThan(3);
+      expect(off[2] + off[6]).toBeCloseTo(0);
+      // It must not run back over the number it has just left.
+      expect(pathHitsBox(pathOf(line), labelBox('10', at, 14)), `${deg}°`).toBe(false);
+    }
+  });
+
+  it('mirrors the leaders left and right of a figure', () => {
+    const at = { x: 100, y: 100 };
+    const right = must(leaderLine('10', at, 14, { x: 160, y: 130 })).curve;
+    const left = must(leaderLine('10', at, 14, { x: 40, y: 130 })).curve;
+    right.forEach((p, i) => {
+      expect(left[i].x).toBeCloseTo(200 - p.x);
+      expect(left[i].y).toBeCloseTo(p.y);
+    });
+  });
+
+  it('points the arrow the way the curve arrives', () => {
+    const { curve, head } = must(leaderLine('10', { x: 0, y: 0 }, 14, { x: 80, y: 60 }, true));
+    const [tip, a, b] = must(head);
+    const base = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    expect(tip).toEqual({ x: 80, y: 60 });
+    expect(curve[3]).toEqual(base);
+    const along = (p: { x: number; y: number }, q: typeof p) => Math.atan2(q.y - p.y, q.x - p.x);
+    expect(along(curve[2], curve[3])).toBeCloseTo(along(base, tip));
+  });
+
+  it('finds where two leaders cross', () => {
+    const path = (at: { x: number; y: number }, tip: typeof at) =>
+      pathOf(must(leaderLine('10', at, 14, tip)));
+    const down = path({ x: 0, y: 0 }, { x: 100, y: 100 });
+    expect(pathsCross(down, path({ x: 0, y: 100 }, { x: 100, y: 0 }))).toBe(true);
+    expect(pathsCross(down, path({ x: 40, y: 0 }, { x: 140, y: 100 }))).toBe(false);
+    expect(pathsCross(down, path({ x: 300, y: 0 }, { x: 400, y: 100 }))).toBe(false);
+  });
+
   it('keeps an arrowhead inside a leader shorter than the head', () => {
-    const [tip, a, b] = arrowHead({ x: 0, y: 0 }, { x: 4, y: 0 }, 14);
+    const [tip, a, b] = arrowHead({ x: 0, y: 0 }, { x: 4, y: 0 }, 14, 4);
     expect(tip).toEqual({ x: 4, y: 0 });
     expect(a.x).toBeCloseTo(0);
     expect(dist(a, b)).toBeLessThan(4);

@@ -68,7 +68,8 @@ src/
                         <style> by Figures.tsx, so they are not in index.html
   assets/bee.svg        Noto Color Emoji bee (Apache-2.0), vendored — no CDN
   assets/refsign-sans.ttf  7 KB subset of Liberation Sans (SIL OFL 1.1, licence beside it),
-                        fetched on export only and embedded in the PDF; never a web font
+                        Arial's widths. Fetched on export only and embedded in the PDF where
+                        the user's own Arial cannot be read; never a web font
   logic/
     constants.ts        Lang/Mode types, EXCL, article sets, the modifier vocabulary
                         (EN_ORD/DE_ORD), SIGN_RE/ROMAN_RE/isSignToken/compareSigns,
@@ -115,13 +116,14 @@ src/
     beeCount.ts         countBees, alone, because useBee runs it on every settled keystroke
     figures/            THE FIGURE EDITOR'S LOGIC (lazy; DOM-free like the rest)
       model.ts          FigDoc → Sheet → FigLabel, pure edits, snapshot undo
-      geometry.ts       Label boxes, leader ends, arrow heads, sheetScale, digitMm
+      geometry.ts       Label boxes, leaderLine (the swung leader), sheetScale, digitMm
       autoPlace.ts      buildInk / bestSpot / distribute / connectParked — where a number goes
       figureRefs.ts     "Fig. 2 shows …" → which signs belong to which figure
       check.ts          textSigns / checkFigures / sheetQueue / nextInQueue
       typeSign.ts       Digits typed over the figure → a sign
       overlay.ts        Labels → PDF operators; invert() of the sheet's matrix
       exportPdf.ts      exportFigures — the ONLY importer of pdf-lib
+      ttf.ts            cutDown — a TrueType font reduced to the characters of a sign
       imageSheet.ts, jpeg.ts   Laying an image out on A4; EXIF orientation
       db.ts, fixture.ts The IndexedDB name (App needs it for Reset); test helpers
   hooks/
@@ -146,7 +148,8 @@ src/
                         sheet and every gesture on it), LabelView.tsx, SignPalette.tsx (the
                         list, which IS the check), SheetStrip.tsx, useFigures.ts (document,
                         undo, saving), store.ts (IndexedDB), engine.ts — the ONLY importer
-                        of pdfjs-dist, and the only place that touches a canvas
+                        of pdfjs-dist, and the only place that touches a canvas; arial.ts —
+                        the user's own Arial, through the Local Font Access API
     Section.tsx         The collapsible ▾/▸ header every list in both panes uses; an
                         optional `action` sits beside it (the reference list's Copy)
     SignCard.tsx        A sign with its term chips — each chip is a BUTTON cycling that
@@ -396,6 +399,16 @@ unmounted (caret, scroll and undo survive), and the editor stays mounted behind 
   come out right
 - **Export copies pages, never redraws them**: vectors stay vectors. A PDF that forbids copying
   is written as an image and the banner says so
+- **Leaders are swung**: one gentle S per leader (`leaderLine`, a single cubic), mirrored left
+  and right of a figure, the arrow coming in straighter so its head points at the thing. Screen,
+  preview, PDF and `autoPlace`'s collision checks all take it from there; the checks run on the
+  curve flattened to 8 pieces, by extent first (straight-line checks would miss real crossings,
+  and naive ones took 20 ms a preview)
+- **The signs are Arial.** The screen asks for it by name. The PDF has to carry it and Arial must
+  not be shipped with the app, so the export reads it from the user's computer (`arial.ts`, one
+  permission prompt, Chrome/Edge only) and embeds the few glyphs needed. Otherwise it embeds the
+  stand-in **under its own name** and the banner says so — never label it Arial. `localArial()`
+  must be called straight from the click or key press: the API demands one
 - Sign size defaults to 14 pt = 3.4 mm digits; below 3.2 mm (PCT Rule 11.13(h), 37 CFR
   1.84(p)(3)) the size control warns. `sheetScale` enlarges on oversize paper and must never
   shrink below 1
@@ -694,7 +707,7 @@ file and one for the document.
 
 `npm run budget` (CI, after the build) measures gzipped transfer: **critical path 43.3 KB /
 50 KB** (index.html with inline CSS 5.9, entry chunk 29.8, vendor 7.4), **precached shell
-94.2 KB / 100 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
+96.9 KB / 100 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
 102 + its worker 394, pdf-lib 172). Ceilings, not targets.
 
 The PDF libraries are precached too (offline import and export must work) but in the
@@ -747,7 +760,7 @@ Native ES modules: run through the dev/preview server, not from disk.
 
 ## Testing
 
-`npm test` runs **966 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
+`npm test` runs **982 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
 runs under `jsdom` (`environmentMatchGlobs` in `vite.config.ts`; `src/test/setup.ts` adds
 jest-dom and `matchMedia`/`clipboard` stubs). `build/` is included, so the plugins are
 tested too.
@@ -790,7 +803,7 @@ Coverage by area (what each file pins that is easy to break):
 | `docx/read.test.ts`, `write.test.ts`, `lineDiff.test.ts`, `claimNumbering.test.ts`, `xmlText.test.ts`, `verify.test.ts`, `integrity.test.ts`                         | the reader/writer mirror, byte-identical untouched parts, claim alignment and numbering style, LCS bail-out, forbidden characters, verification in both directions, **the insertion/replacement collision**, `orderSplices` refusals                                                                                                                                                                                                                                                                                                                                  |
 | `palette.test.ts`                                                                                                                                                    | AA contrast of every token on every surface in both themes, ramp ordering, the stylesheet scans                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `beeFlight.test.ts`, `i18n.test.ts`, `swPrecache.test.ts`, `swInstall.test.ts`, `inlineCss.test.ts`, `budget.test.ts`                                                | the flight model, EN/DE key parity, the precache list and build id, the shipped install handler, stylesheet inlining + HTML comment stripping, the budget arithmetic                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, and the exported PDF read back: rotated and cropped pages, embedded font, protected files                                                                                                                                                                                                                                                                                                                                |
+| `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, the swing of a leader, the font cut down to size (composed glyphs, refused embedding), and the exported PDF read back: rotated and cropped pages, which font it carries, protected files                                                                                                                                                                                                                                 |
 | `figures/Figures.ui.test.tsx`, `AppFigures.ui.test.tsx`                                                                                                              | the figure editor in jsdom with `engine.ts` and `store.ts` mocked: every gesture, warnings, renumbering, distribute/connect, undo, saving, export; and App's side: which files go where, shared shortcuts, Reset                                                                                                                                                                                                                                                                                                                                                      |
 | `use*.ui.test.tsx`                                                                                                                                                   | debouncing and the deferred first render; persistence (debounce, flush, quota, codecs); hotkeys; file drop counting; that `useEditorSync` reads no geometry at mount                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `App.ui.test.tsx`                                                                                                                                                    | the app end to end in jsdom: cards, dismissal, cycling and term chips, the reference list copy, `.docx` import/undo/export, the context menu (extend, insert sign, fix sign), find bar, keyboard navigation, panes, landmarks, reference-list check, claim statistics, the claim tree (chain lighting, jump), the bee                                                                                                                                                                                                                                                 |

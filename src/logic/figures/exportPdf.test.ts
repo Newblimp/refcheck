@@ -65,7 +65,13 @@ describe('exportFigures', () => {
       doc = addLabels(doc, s.id, [
         labelOf({ sign: '12a', x: 120, y: 240, tips: [{ x: 200, y: 300 }] }),
       ]);
-    const out = await exportFigures({ doc, pdfs: new Map([['a', bytes]]), font, raster: noRaster });
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([['a', bytes]]),
+      arial: null,
+      font,
+      raster: noRaster,
+    });
     expect(out.rasterized).toEqual([]);
     for (let i = 0; i < 4; i++) {
       const text = await textOf(out.bytes, i);
@@ -84,13 +90,40 @@ describe('exportFigures', () => {
       labelOf({ sign: '10′' }),
       labelOf({ sign: 'IV.2', y: 200 }),
     ]);
-    const out = await exportFigures({ doc, pdfs: new Map([['a', bytes]]), font, raster: noRaster });
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([['a', bytes]]),
+      arial: null,
+      font,
+      raster: noRaster,
+    });
     const text = (await textOf(out.bytes, 0)).map((t) => t.str);
     expect(text).toContain('10′');
     expect(text).toContain('IV.2');
     const raw = await PDFDocument.load(out.bytes);
     const dicts = raw.context.enumerateIndirectObjects().map(([, o]) => o.toString());
     expect(dicts.some((d) => d.includes('/FontFile2') && d.includes('RefSignSans'))).toBe(true);
+  });
+
+  it('sets the signs in Arial when this computer has it, and says when it could not', async () => {
+    const bytes = await source([{}]);
+    const doc = addLabels(await sheetsOf(bytes), 1, [labelOf({ sign: '12a' })]);
+    const run = async (arial: Uint8Array | null) => {
+      const out = await exportFigures({
+        doc,
+        pdfs: new Map([['a', bytes]]),
+        arial,
+        font,
+        raster: noRaster,
+      });
+      const objects = (await PDFDocument.load(out.bytes)).context.enumerateIndirectObjects();
+      const name = objects.map(([, o]) => o.toString()).find((o) => o.includes('/FontFile2'));
+      return { said: out.arial, name: name?.match(/RFSIGN\+(\w+)/)?.[1] };
+    };
+    // Any TrueType file will do for the test; what counts is where it came from.
+    expect(await run(font)).toEqual({ said: true, name: 'ArialMT' });
+    expect(await run(null)).toEqual({ said: false, name: 'RefSignSans' });
+    expect(await run(new Uint8Array(64))).toEqual({ said: false, name: 'RefSignSans' });
   });
 
   it('writes the sheets in the order and number shown, not those of the source', async () => {
@@ -100,6 +133,7 @@ describe('exportFigures', () => {
     const out = await exportFigures({
       doc: picked,
       pdfs: new Map([['a', bytes]]),
+      arial: null,
       font,
       raster: noRaster,
     });
@@ -113,7 +147,7 @@ describe('exportFigures', () => {
     const doc = addLabels(docOf({ ...img, src: 'p' }), 1, [labelOf()]);
     const raster = (): Promise<Raster> =>
       Promise.resolve({ w: 4, h: 2, channels: 1, data: new Uint8Array(8).fill(200) });
-    const out = await exportFigures({ doc, pdfs: new Map(), font, raster });
+    const out = await exportFigures({ doc, pdfs: new Map(), arial: null, font, raster });
     expect(out.rasterized).toEqual([]);
     const page = await (await open(out.bytes)).getPage(1);
     expect(page.getViewport({ scale: 1 }).width).toBeCloseTo(842, 0); // landscape A4
@@ -125,6 +159,7 @@ describe('exportFigures', () => {
     const out = await exportFigures({
       doc,
       pdfs: new Map([['a', new TextEncoder().encode('%PDF-1.7 nonsense')]]),
+      arial: null,
       font,
       raster: () => Promise.resolve({ w: 1, h: 1, channels: 3, data: new Uint8Array(3) }),
     });
@@ -149,10 +184,10 @@ describe('overlayOps', () => {
     const tips = [{ x: 200, y: 100 }];
     const ops = (leader: 'line' | 'arrow' | 'none') =>
       overlayOps([labelOf({ leader, tips })], 14, [1, 0, 0, -1, 0, 842], 'F');
-    expect(ops('line')).toMatch(/ l S/);
+    expect(ops('line')).toMatch(/ c S/); // a curve
     expect(ops('line')).not.toMatch(/ h f/);
     expect(ops('arrow')).toMatch(/ h f/);
-    expect(ops('none')).not.toMatch(/ l S/);
+    expect(ops('none')).not.toMatch(/ S$/m);
     expect(ops('none')).toContain('(10) Tj');
   });
 
@@ -162,7 +197,7 @@ describe('overlayOps', () => {
       { x: 200, y: 200 },
     ];
     expect(
-      overlayOps([labelOf({ tips })], 14, [1, 0, 0, -1, 0, 842], 'F').match(/ l S/g)
+      overlayOps([labelOf({ tips })], 14, [1, 0, 0, -1, 0, 842], 'F').match(/ c S/g)
     ).toHaveLength(2);
   });
 });

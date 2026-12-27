@@ -102,6 +102,9 @@ const en = {
   ],
   exportRaster: (sheets: string[]) =>
     `${sheets.join(', ')}: written as an image, because the source PDF is protected`,
+  askArial: 'Allow access to your fonts so that Arial can be embedded in the PDF',
+  exportNoArial:
+    'Arial could not be read from this computer, so the PDF uses Liberation Sans, which has the same widths. Chrome and Edge can embed Arial if you allow access to your fonts.',
 };
 
 export type FigStrings = typeof en;
@@ -197,6 +200,9 @@ const de: FigStrings = {
   ],
   exportRaster: (sheets) =>
     `${sheets.join(', ')}: als Bild geschrieben, weil die Quell-PDF geschützt ist`,
+  askArial: 'Zugriff auf Ihre Schriftarten erlauben, damit Arial ins PDF eingebettet werden kann',
+  exportNoArial:
+    'Arial konnte auf diesem Computer nicht gelesen werden, daher verwendet das PDF Liberation Sans mit denselben Zeichenbreiten. Chrome und Edge können Arial einbetten, wenn Sie den Zugriff auf Ihre Schriftarten erlauben.',
 };
 
 export const FIG: Record<Lang, FigStrings> = { en, de };

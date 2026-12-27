@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { bestSpot, connectParked, distribute, inkCells, inkIn, sizeOn } from './autoPlace.ts';
-import { boxesOverlap, dist, labelBox, segmentsCross } from './geometry.ts';
+import { boxesOverlap, dist, labelBox, leaderLine, pathOf, pathsCross } from './geometry.ts';
 import { inkOf, labelOf } from './fixture.ts';
+import { must } from '../../test/helpers.ts';
 import type { Surroundings } from './autoPlace.ts';
 
 const sheet = { w: 595, h: 842 };
@@ -34,7 +35,9 @@ describe('bestSpot', () => {
     const next = { x: 400, y: 345 };
     const second = bestSpot({ ...base, labels }, '12', next);
     expect(boxesOverlap(labelBox('10', first, 14), labelBox('12', second, 14))).toBe(false);
-    expect(segmentsCross(first, target, second, next)).toBe(false);
+    const path = (sign: string, at: typeof first, tip: typeof target) =>
+      pathOf(must(leaderLine(sign, at, 14, tip)));
+    expect(pathsCross(path('10', first, target), path('12', second, next))).toBe(false);
   });
 
   it('stays on the sheet, even for an element in its corner', () => {
@@ -140,7 +143,7 @@ describe('connectParked', () => {
     const ink = inkOf([{ x0: 10, y0: 10, x1: 585, y1: 832 }]);
     const target = { x: 300, y: 700 };
     const label = labelOf({ sign: '10', x: 40, y: 40, auto: true });
-    expect(dist(connectParked({ ...base, ink }, label, target).at, target)).toBeLessThan(120);
+    expect(dist(connectParked({ ...base, ink }, label, target).at, target)).toBeLessThan(140);
   });
 
   it('trades places with the parked label it displaces', () => {
