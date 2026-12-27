@@ -20,6 +20,9 @@ A patent draft must keep its reference signs (`10`, `12a`, `I.1`) and their term
 8. **Claim-set structure** — counts, multiple dependency, DPMA/EPO fee thresholds (information, not errors),
    and the **claim tree**: the dependency graph drawn as an arc diagram
 
+It also **makes** the other half of a draft: the **figure editor** puts the signs onto uploaded
+drawings (PDF or images) with leader lines, checks them against the text and exports a PDF.
+
 What it must NOT report matters as much: a checker that cries wolf gets switched off. The
 clearest case is **Cumulative References** below ("erste Welle 10 … die Wellen 10, 20 und
 30" reads as three errors and is correct drafting).
@@ -45,7 +48,7 @@ index.html              Shell: inline theme script (no flash), manifest/icon lin
 build/
   inlineCss.ts          Vite plugin: folds the stylesheet into index.html, deletes the .css
                         asset and strips HTML comments. Must run BEFORE swPrecache reads
-                        the bundle keys
+                        the bundle keys. Fails the build if a chunk still names that asset
   swPrecache.ts         Vite plugin: type-strips src/sw.ts and injects the asset list + a
                         build id into dist/sw.js. Strip FIRST, substitute second
   budget.ts             Payload budget (npm run budget, in CI after the build). Knows the
@@ -60,7 +63,12 @@ src/
   i18n.ts               EN/DE UI strings (T). DE is typed against EN, so a missing key or a
                         drifted formatter is a compile error
   helpText.ts           The help screen's strings, in the lazy HelpDialog chunk
+  figureText.ts         The figure editor's strings, in the lazy Figures chunk
+  figures.css           The figure editor's styles — imported `?inline` and rendered as a
+                        <style> by Figures.tsx, so they are not in index.html
   assets/bee.svg        Noto Color Emoji bee (Apache-2.0), vendored — no CDN
+  assets/refsign-sans.ttf  7 KB subset of Liberation Sans (SIL OFL 1.1, licence beside it),
+                        fetched on export only and embedded in the PDF; never a web font
   logic/
     constants.ts        Lang/Mode types, EXCL, article sets, the modifier vocabulary
                         (EN_ORD/DE_ORD), SIGN_RE/ROMAN_RE/isSignToken/compareSigns,
@@ -105,6 +113,17 @@ src/
                         well-formedness (the reader is a tag scanner and cannot)
     beeFlight.ts        The bee's motion model (lazy chunk only — nothing eager imports it)
     beeCount.ts         countBees, alone, because useBee runs it on every settled keystroke
+    figures/            THE FIGURE EDITOR'S LOGIC (lazy; DOM-free like the rest)
+      model.ts          FigDoc → Sheet → FigLabel, pure edits, snapshot undo
+      geometry.ts       Label boxes, leader ends, arrow heads, sheetScale, digitMm
+      autoPlace.ts      buildInk / bestSpot / distribute / connectParked — where a number goes
+      figureRefs.ts     "Fig. 2 shows …" → which signs belong to which figure
+      check.ts          textSigns / checkFigures / sheetQueue / nextInQueue
+      typeSign.ts       Digits typed over the figure → a sign
+      overlay.ts        Labels → PDF operators; invert() of the sheet's matrix
+      exportPdf.ts      exportFigures — the ONLY importer of pdf-lib
+      imageSheet.ts, jpeg.ts   Laying an image out on A4; EXIF orientation
+      db.ts, fixture.ts The IndexedDB name (App needs it for Reset); test helpers
   hooks/
     useDebounced.ts     Debounce; delay 0 passes through; `initial` defers the first render
     useEditorSync.ts    The imperative half of the editor: scroll mirroring, mark index for
@@ -114,6 +133,7 @@ src/
     usePersistentState.ts  useState + localStorage (jsonCodec / setCodec / oneOf; optional
                         debounce with flush on pagehide/visibilitychange, onError)
     useTheme.ts, useFileDrop.ts, useBee.ts, useHotkeys.ts
+    download.ts         Hand bytes to the browser as a file (.docx and figure export)
   test/setup.ts, helpers.ts (must()/q()/maybe()), globals.d.ts
   components/
     App.tsx             State and wiring, editor pane
@@ -121,6 +141,12 @@ src/
     ClaimStats.tsx, ImportBanner.tsx (also carries the storage-full report),
     DropOverlay.tsx, CtxMenu.tsx, HelpDialog.tsx (lazy) / LazyHelpDialog.tsx,
     Bee.tsx (lazy) / LazyBee.tsx, ClaimTree.tsx (lazy) / LazyClaimTree.tsx
+    LazyFigures.tsx     The seam to the figure editor
+    figures/            Figures.tsx (workspace: next sign, keyboard, export), Stage.tsx (the
+                        sheet and every gesture on it), LabelView.tsx, SignPalette.tsx (the
+                        list, which IS the check), SheetStrip.tsx, useFigures.ts (document,
+                        undo, saving), store.ts (IndexedDB), engine.ts — the ONLY importer
+                        of pdfjs-dist, and the only place that touches a canvas
     Section.tsx         The collapsible ▾/▸ header every list in both panes uses; an
                         optional `action` sits beside it (the reference list's Copy)
     SignCard.tsx        A sign with its term chips — each chip is a BUTTON cycling that
@@ -159,6 +185,9 @@ src/
 | `readDocx()` / `writeDocx()` / `planEdits()` / `orderSplices()`      | `logic/docx/read.ts`, `write.ts`                      | The OOXML edge                                                                                  |
 | `alignLines()` / `conformClaim()` / `xmlText()` / `verifyExport()`   | `logic/docx/*`                                        | Line diff; claim-number placement; legal `<w:t>` text; read-back check                          |
 | `importPatentDoc()` / `exportPatentDoc()`                            | `logic/importDoc.ts`                                  | The seam App calls (lazy)                                                                       |
+| `bestSpot()` / `distribute()` / `connectParked()`                    | `logic/figures/autoPlace.ts`                          | Where a clicked sign's number stands; parking many at once; connecting a parked one             |
+| `checkFigures()` / `sheetQueue()` / `signsByFigure()`                | `logic/figures/check.ts`, `figureRefs.ts`             | Missing/unknown signs; what a sheet still needs; which figure a sign is described with          |
+| `exportFigures()`                                                    | `logic/figures/exportPdf.ts`                          | The figures with their labels as one PDF                                                        |
 | `spawnBee()` / `stepBee()` / `beeGone()` / `countBees()`             | `logic/beeFlight.ts`, `beeCount.ts`                   | The easter egg                                                                                  |
 
 ## Features
@@ -324,6 +353,56 @@ deleted paragraph goes with it; table paragraphs import as flat lines.
   accessible name spells out the parents (`compactRanges`: `1–4, 7`)
 - Lazy chunk (`LazyClaimTree`, in `budget.ts`'s `LAZY`): layout and component load only when
   claims mode has something to draw
+
+### Figures (the figure editor)
+
+A third **view** beside the two modes (`View` in `TopBar.tsx`). Deliberately not a `Mode`: the
+logic layer's modes are two ways of checking a text. The text view is hidden behind it, not
+unmounted (caret, scroll and undo survive), and the editor stays mounted behind the text.
+
+- **One idea carries it: there is always a next sign, and a click puts it where it belongs.**
+  The queue decides which (the signs the description mentions with this figure), typing
+  digits anywhere overrides it (new or used again), `autoPlace` decides where the number
+  stands. One click per sign; every departure starts from there, never from a dialog
+- **Gestures** (`Stage.tsx`): click an element = number + leader in the nearest clear paper
+  (previewed under the pointer); drag from an element = the number goes where it is let go,
+  or, dropped on an existing number, that one gets another line; drag a number or a tip to
+  move it (a tip dropped on its number is removed); `Shift` keeps the sign, `Ctrl` adds a line
+  to the last or selected number, `Alt` leaves the line out; double-click or `Enter` renames
+- **Keys**: `↓`/`↑` step signs, `←`/`→` sheets, `L`/`A`/`N` line / arrow / none, `Del`,
+  `Ctrl`+`Z`/`Y`, `Ctrl`+`S` export, `Ctrl`+`F` the sign box, `Esc` stops placing (a drag then
+  pans). Unmodified keys are safe here because no text field holds the focus; App's own
+  text-only bindings are off meanwhile (its second `useHotkeys`)
+- `L`/`A`/`N` restyle a number only when it was **picked by hand**; otherwise they set the style
+  of the next one. An arrow for the device and lines for its parts is the usual mix, and
+  restyling the number placed last undid it
+- **Distribute** parks a figure's signs (or every figure's) around the drawing, dashed until
+  connected; each click then connects the next. A parked label takes the best free or parked
+  place for its element (`connectParked`) — its first place was a guess. One moved by hand
+  (`auto: false`) stays put
+- **The ink map**: the sheet as a coarse marked/blank grid in summed-area tables, so any box
+  query is four lookups and the preview holds 60 fps. Its `bounds` skip blobs under a quarter
+  of the largest (page number, "FIG. 1"), or signs park half a page away
+- **The check is the palette**: on no figure yet / on the figures / **not in the description**
+  (warned about on the sheet too, and once more on export) / not needed (dismissed by the
+  drafter). Signs already printed in the drawing's text layer count as placed. A sign whose
+  term now has another number in the text offers `12 → 22` for all figures
+- Without a description it checks against the claims, then the reference list, then nothing
+- **Import**: PDF pages with more than 1200 characters are prose and left out, with an "Add
+  anyway"; images are laid out on A4 inside the PCT margins; unnumbered sheets are numbered
+  in order. TIFF and password-protected PDFs are refused by name
+- **Sheet units are PDF points**, origin top left. `sheet.matrix` is PDF.js's viewport transform
+  at scale 1; the export applies its inverse, which is what makes rotated and cropped pages
+  come out right
+- **Export copies pages, never redraws them**: vectors stay vectors. A PDF that forbids copying
+  is written as an image and the banner says so
+- Sign size defaults to 14 pt = 3.4 mm digits; below 3.2 mm (PCT Rule 11.13(h), 37 CFR
+  1.84(p)(3)) the size control warns. `sheetScale` enlarges on oversize paper and must never
+  shrink below 1
+- **Saved in IndexedDB** (`refcheck-figures`; localStorage cannot hold a PDF), written on every
+  change: a write left for `pagehide` does not finish. Reset all deletes the database and
+  remounts the editor (`figKey`)
+- Undo lands on the sheet that changed and offers the sign it took back
 
 ### Keyboard
 
@@ -588,6 +667,10 @@ tokenize() ─▶ extractData(text, lang, mwo, autoMW, isClaims, listTermIndex()
                  └─▶ claimStats()        the claims result's graph
 ```
 
+The figure editor hangs off the same results: `textSigns()` takes the description's (else the
+claims') `ExtractResult`, `signsByFigure()` its text, and `checkFigures()` compares them with
+the `FigDoc`.
+
 ## localStorage keys
 
 | Key           | Purpose                                                                |
@@ -601,12 +684,23 @@ tokenize() ─▶ extractData(text, lang, mwo, autoMW, isClaims, listTermIndex()
 | `rsc_dis`     | Dismissed-error keys (JSON array; see `disKey`)                        |
 | `rsc_mwo`     | Manual multi-word overrides (base stem → extra words; explicit 0 wins) |
 | `rsc_panes`   | Which side panes are open                                              |
+| `rsc_view`    | `'text'` / `'figures'`                                                 |
+| `rsc_figs`    | Number of figure sheets (the dot on the button); empty for none        |
+
+The figures themselves are in IndexedDB, database `refcheck-figures`: one record per uploaded
+file and one for the document.
 
 ## Payload
 
-`npm run budget` (CI, after the build) measures gzipped transfer: **critical path 42.5 KB /
-50 KB** (index.html with inline CSS 5.9, entry chunk 29.0, vendor 7.4), **whole precached
-shell 63.0 KB / 70 KB**. Ceilings, not targets.
+`npm run budget` (CI, after the build) measures gzipped transfer: **critical path 43.3 KB /
+50 KB** (index.html with inline CSS 5.9, entry chunk 29.8, vendor 7.4), **precached shell
+94.2 KB / 100 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
+102 + its worker 394, pdf-lib 172). Ceilings, not targets.
+
+The PDF libraries are precached too (offline import and export must work) but in the
+background, and as chunks of their own (`manualChunks`) so a deploy carries them over instead of
+refetching them. They are budgeted apart because at seven times the rest of the app they would
+hide any growth in it.
 
 What moves the critical path and what does not — all measured, do not re-spend the effort:
 
@@ -644,15 +738,16 @@ Native ES modules: run through the dev/preview server, not from disk.
 - **Deployment**: `.github/workflows/deploy.yml` runs format:check, typecheck, tests, build
   and budget on every push/PR, and publishes `dist/` to Pages from `main`
   (`workflow_dispatch` deploys too, so a dropped Pages deployment can be retried)
-- **Dependencies**: `preact` (+ `preact/compat`), `fflate` (the `.docx` ZIP, ~5 KB gzipped
-  in the lazy chunk). Dev: Vite + `@preact/preset-vite`, terser, TypeScript (checker only —
+- **Dependencies**: `preact` (+ `preact/compat`), `fflate` (the `.docx` ZIP, ~6 KB gzipped,
+  lazy), `pdfjs-dist` (reads and draws figure PDFs; pinned to 4.x, whose worker is one file
+  with no WASM beside it) and `pdf-lib` (writes them). Dev: Vite + `@preact/preset-vite`, terser, TypeScript (checker only —
   nothing emits from it; Node strips the types in `build/*.ts` itself, hence
   `erasableSyntaxOnly`), Vitest + jsdom + `@testing-library/preact` + user-event + jest-dom,
   `preact-render-to-string` (the smoke test, and what `react-dom/server` resolves to)
 
 ## Testing
 
-`npm test` runs **846 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
+`npm test` runs **966 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
 runs under `jsdom` (`environmentMatchGlobs` in `vite.config.ts`; `src/test/setup.ts` adds
 jest-dom and `matchMedia`/`clipboard` stubs). `build/` is included, so the plugins are
 tested too.
@@ -695,6 +790,8 @@ Coverage by area (what each file pins that is easy to break):
 | `docx/read.test.ts`, `write.test.ts`, `lineDiff.test.ts`, `claimNumbering.test.ts`, `xmlText.test.ts`, `verify.test.ts`, `integrity.test.ts`                         | the reader/writer mirror, byte-identical untouched parts, claim alignment and numbering style, LCS bail-out, forbidden characters, verification in both directions, **the insertion/replacement collision**, `orderSplices` refusals                                                                                                                                                                                                                                                                                                                                  |
 | `palette.test.ts`                                                                                                                                                    | AA contrast of every token on every surface in both themes, ramp ordering, the stylesheet scans                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `beeFlight.test.ts`, `i18n.test.ts`, `swPrecache.test.ts`, `swInstall.test.ts`, `inlineCss.test.ts`, `budget.test.ts`                                                | the flight model, EN/DE key parity, the precache list and build id, the shipped install handler, stylesheet inlining + HTML comment stripping, the budget arithmetic                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, and the exported PDF read back: rotated and cropped pages, embedded font, protected files                                                                                                                                                                                                                                                                                                                                |
+| `figures/Figures.ui.test.tsx`, `AppFigures.ui.test.tsx`                                                                                                              | the figure editor in jsdom with `engine.ts` and `store.ts` mocked: every gesture, warnings, renumbering, distribute/connect, undo, saving, export; and App's side: which files go where, shared shortcuts, Reset                                                                                                                                                                                                                                                                                                                                                      |
 | `use*.ui.test.tsx`                                                                                                                                                   | debouncing and the deferred first render; persistence (debounce, flush, quota, codecs); hotkeys; file drop counting; that `useEditorSync` reads no geometry at mount                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `App.ui.test.tsx`                                                                                                                                                    | the app end to end in jsdom: cards, dismissal, cycling and term chips, the reference list copy, `.docx` import/undo/export, the context menu (extend, insert sign, fix sign), find bar, keyboard navigation, panes, landmarks, reference-list check, claim statistics, the claim tree (chain lighting, jump), the bee                                                                                                                                                                                                                                                 |
 
@@ -715,6 +812,14 @@ casing 12.` flags sign 12 with both "housing" and "casing".
   literal; keep `EMPTY_RESULT` spelled out; keep both stacks in `styles.css` system fonts
 - Anything deferred to a lazy chunk must stay in the precache list (automatic) AND in
   `build/budget.ts`'s `LAZY` (manual), or the win reports as a loss
+- Only `figures/engine.ts` may import `pdfjs-dist` and only `figures/exportPdf.ts` `pdf-lib`: one
+  stray import puts hundreds of KB into the wrong chunk
+- **A lazy chunk that imports another lazy chunk** is where the build bites: Vite listed the
+  entry's stylesheet, which `inlineCss.ts` deletes, among its preloads, and the import failed on
+  a real host while the dev server hid it. `cssCodeSplit: false` prevents it and `writeBundle` in
+  `inlineCss.ts` fails the build if it returns
+- jsdom has no canvas, IndexedDB or layout, so check figure changes in Chromium too (offline
+  reload included)
 - Before claiming a payload win, build with `--sourcemap`, attribute bytes per module, and
   compare gzipped sizes against a saved baseline `dist/`. Screenshot before/after with the
   Chromium in `/opt/pw-browsers` for CSS changes

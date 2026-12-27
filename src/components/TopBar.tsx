@@ -28,9 +28,14 @@ const THEMES: { id: Theme; Icon: () => JSX.Element; lbl: PlainStringKey }[] = [
 // near-identical <button> blocks differing in a literal, which is exactly the
 // shape that lets one of the pair drift — the mode buttons already differed in
 // whether their dot indicator was commented.
-const MODES: { id: Mode; lbl: PlainStringKey }[] = [
+//
+// 'figures' is a view of its own, not a Mode: the logic layer's modes are the two
+// ways of checking a text, and nothing in it should have to consider a third.
+export type View = Mode | 'figures';
+const VIEWS: { id: View; lbl: PlainStringKey }[] = [
   { id: 'description', lbl: 'modeDesc' },
   { id: 'claims', lbl: 'modeClaims' },
+  { id: 'figures', lbl: 'modeFigs' },
 ];
 
 const LANGS: Lang[] = ['en', 'de'];
@@ -39,13 +44,16 @@ export interface TopBarProps {
   t: Strings;
   lang: Lang;
   onLang: (lang: Lang) => void;
-  mode: Mode;
-  onMode: (mode: Mode) => void;
+  view: View;
+  onView: (view: View) => void;
+  /** Pointer or focus on the Figures button: its editor is a lazy chunk. */
+  onFiguresHover: () => void;
   theme: Theme;
   onTheme: (theme: Theme) => void;
   /** Whether each buffer has content — drives the mode buttons' dot indicator. */
   hasDesc: boolean;
   hasClaims: boolean;
+  hasFigs: boolean;
   /** Non-null once a .docx has been imported, which makes export a round trip. */
   imported: ImportResult | null;
   fileRef: Ref<HTMLInputElement>;
@@ -60,12 +68,14 @@ function TopBarImpl({
   t,
   lang,
   onLang,
-  mode,
-  onMode,
+  view,
+  onView,
+  onFiguresHover,
   theme,
   onTheme,
   hasDesc,
   hasClaims,
+  hasFigs,
   imported,
   fileRef,
   onPickFile,
@@ -74,6 +84,8 @@ function TopBarImpl({
   onHelp,
   onHelpHover,
 }: TopBarProps) {
+  const figures = view === 'figures';
+  const filled = { description: hasDesc, claims: hasClaims, figures: hasFigs };
   return (
     <div className="topbar">
       <div className="logo">
@@ -87,16 +99,18 @@ function TopBarImpl({
         <input
           ref={fileRef}
           type="file"
-          accept=".docx,.docm"
+          accept={figures ? '.pdf,image/*' : '.docx,.docm,.pdf,image/*'}
+          multiple
           onChange={onPickFile}
           style={{ display: 'none' }}
           data-testid="file-input"
         />
         <button className="file-btn" onClick={onImportClick}>
-          {t.impBtn}
+          {figures ? t.impFigs : t.impBtn}
         </button>
-        {/* Nothing to export from two empty buffers. */}
-        {(hasDesc || hasClaims) && (
+        {/* Nothing to export from two empty buffers — and the figures have their
+            own export, beside the figures. */}
+        {!figures && (hasDesc || hasClaims) && (
           <button
             className="file-btn"
             onClick={onExport}
@@ -120,12 +134,18 @@ function TopBarImpl({
         ))}
       </div>
       <div className="pill-toggle">
-        {MODES.map(({ id, lbl }) => (
-          <button key={id} className={mode === id ? 'active' : ''} onClick={() => onMode(id)}>
+        {VIEWS.map(({ id, lbl }) => (
+          <button
+            key={id}
+            className={view === id ? 'active' : ''}
+            onClick={() => onView(id)}
+            onMouseEnter={id === 'figures' ? onFiguresHover : undefined}
+            onFocus={id === 'figures' ? onFiguresHover : undefined}
+          >
             {t[lbl]}
             {/* A dot marks a buffer that holds text, so the inactive mode still
                 says whether there is anything in it. */}
-            {(id === 'description' ? hasDesc : hasClaims) && <span className="buf-dot" />}
+            {filled[id] && <span className="buf-dot" />}
           </button>
         ))}
       </div>

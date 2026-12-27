@@ -1,0 +1,184 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { PDFDocument, degrees } from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { exportFigures } from './exportPdf.ts';
+import { layOutImage } from './imageSheet.ts';
+import { invert, overlayOps, pdfString } from './overlay.ts';
+import { CAP, textWidth } from './geometry.ts';
+import { addLabels } from './model.ts';
+import { docOf, labelOf } from './fixture.ts';
+import type { Raster } from './exportPdf.ts';
+import type { FigDoc } from './model.ts';
+
+const font = new Uint8Array(
+  readFileSync(new URL('../../assets/refsign-sans.ttf', import.meta.url))
+);
+const noRaster = () => Promise.reject(new Error('unexpected raster'));
+const open = (bytes: Uint8Array) => getDocument({ data: bytes.slice(), verbosity: 0 }).promise;
+
+/** A source PDF: one page per entry, each with a line of text on it. */
+async function source(pages: { rotate?: number; crop?: [number, number, number, number] }[]) {
+  const pdf = await PDFDocument.create();
+  for (const { rotate, crop } of pages) {
+    const p = pdf.addPage([595, 842]);
+    p.drawText('FIG. 1', { x: 200, y: 200, size: 12 });
+    if (rotate) p.setRotation(degrees(rotate));
+    if (crop) p.setCropBox(...crop);
+  }
+  return pdf.save();
+}
+
+/** The sheets PDF.js reports for a file, the way the engine builds them. */
+async function sheetsOf(bytes: Uint8Array): Promise<FigDoc> {
+  const pdf = await open(bytes);
+  const sheets = [];
+  for (let i = 0; i < pdf.numPages; i++) {
+    const v = (await pdf.getPage(i + 1)).getViewport({ scale: 1 });
+    sheets.push({ page: i, w: v.width, h: v.height, matrix: v.transform });
+  }
+  return docOf(...sheets);
+}
+
+/** Text of a page with its position in sheet units. */
+async function textOf(bytes: Uint8Array, page: number) {
+  const p = await (await open(bytes)).getPage(page + 1);
+  const v = p.getViewport({ scale: 1 });
+  const { items } = await p.getTextContent();
+  return items.flatMap((it) => {
+    if (!('str' in it) || !it.str.trim()) return [];
+    const [x, y] = v.convertToViewportPoint(it.transform[4], it.transform[5]);
+    return [{ str: it.str, x, y }];
+  });
+}
+
+describe('exportFigures', () => {
+  it('writes each sign where it was placed — rotated and cropped pages included', async () => {
+    const bytes = await source([
+      {},
+      { rotate: 90 },
+      { rotate: 180 },
+      { rotate: 270, crop: [50, 60, 400, 500] },
+    ]);
+    let doc = await sheetsOf(bytes);
+    for (const s of doc.sheets)
+      doc = addLabels(doc, s.id, [
+        labelOf({ sign: '12a', x: 120, y: 240, tips: [{ x: 200, y: 300 }] }),
+      ]);
+    const out = await exportFigures({ doc, pdfs: new Map([['a', bytes]]), font, raster: noRaster });
+    expect(out.rasterized).toEqual([]);
+    for (let i = 0; i < 4; i++) {
+      const text = await textOf(out.bytes, i);
+      const label = text.find((t) => t.str === '12a');
+      expect(label, `page ${i}`).toBeTruthy();
+      expect(label!.x).toBeCloseTo(120 - textWidth('12a', 14) / 2, 0);
+      expect(label!.y).toBeCloseTo(240 + (14 * CAP) / 2, 0);
+      // The page itself came along, still as text rather than as a picture.
+      expect(text.some((t) => t.str.includes('FIG. 1'))).toBe(true);
+    }
+  });
+
+  it('embeds its font and keeps a prime readable', async () => {
+    const bytes = await source([{}]);
+    const doc = addLabels(await sheetsOf(bytes), 1, [
+      labelOf({ sign: '10′' }),
+      labelOf({ sign: 'IV.2', y: 200 }),
+    ]);
+    const out = await exportFigures({ doc, pdfs: new Map([['a', bytes]]), font, raster: noRaster });
+    const text = (await textOf(out.bytes, 0)).map((t) => t.str);
+    expect(text).toContain('10′');
+    expect(text).toContain('IV.2');
+    const raw = await PDFDocument.load(out.bytes);
+    const dicts = raw.context.enumerateIndirectObjects().map(([, o]) => o.toString());
+    expect(dicts.some((d) => d.includes('/FontFile2') && d.includes('RefSignSans'))).toBe(true);
+  });
+
+  it('writes the sheets in the order and number shown, not those of the source', async () => {
+    const bytes = await source([{}, { rotate: 90 }, {}]);
+    const doc = await sheetsOf(bytes);
+    const picked = { ...doc, sheets: [doc.sheets[1], doc.sheets[0]] };
+    const out = await exportFigures({
+      doc: picked,
+      pdfs: new Map([['a', bytes]]),
+      font,
+      raster: noRaster,
+    });
+    const pdf = await open(out.bytes);
+    expect(pdf.numPages).toBe(2);
+    expect((await pdf.getPage(1)).rotate).toBe(90);
+  });
+
+  it('gives an uploaded picture a sheet of its own', async () => {
+    const img = layOutImage(4, 2);
+    const doc = addLabels(docOf({ ...img, src: 'p' }), 1, [labelOf()]);
+    const raster = (): Promise<Raster> =>
+      Promise.resolve({ w: 4, h: 2, channels: 1, data: new Uint8Array(8).fill(200) });
+    const out = await exportFigures({ doc, pdfs: new Map(), font, raster });
+    expect(out.rasterized).toEqual([]);
+    const page = await (await open(out.bytes)).getPage(1);
+    expect(page.getViewport({ scale: 1 }).width).toBeCloseTo(842, 0); // landscape A4
+    expect((await textOf(out.bytes, 0)).map((t) => t.str)).toEqual(['10']);
+  });
+
+  it('falls back to a picture for a file it cannot copy, and says so', async () => {
+    const doc = docOf({});
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([['a', new TextEncoder().encode('%PDF-1.7 nonsense')]]),
+      font,
+      raster: () => Promise.resolve({ w: 1, h: 1, channels: 3, data: new Uint8Array(3) }),
+    });
+    expect(out.rasterized).toEqual([1]);
+    expect((await open(out.bytes)).numPages).toBe(1);
+  });
+});
+
+describe('overlayOps', () => {
+  it('inverts the page matrix', () => {
+    expect(invert([1, 0, 0, -1, 0, 842]).map((v) => v + 0)).toEqual([1, 0, 0, -1, 0, 842]);
+    expect(invert([0, 1, 1, 0, 5, 7]).map((v) => v + 0)).toEqual([0, 1, 1, 0, -7, -5]);
+  });
+
+  it('escapes what would end a PDF string', () => {
+    expect(pdfString("10'")).toBe("(10')");
+    expect(pdfString('a)(\\')).toBe('(a\\)\\(\\\\)');
+    expect(pdfString('10′')).toBe('(10\\001)');
+  });
+
+  it('draws a head for an arrow only, and nothing for a sign without a leader', () => {
+    const tips = [{ x: 200, y: 100 }];
+    const ops = (leader: 'line' | 'arrow' | 'none') =>
+      overlayOps([labelOf({ leader, tips })], 14, [1, 0, 0, -1, 0, 842], 'F');
+    expect(ops('line')).toMatch(/ l S/);
+    expect(ops('line')).not.toMatch(/ h f/);
+    expect(ops('arrow')).toMatch(/ h f/);
+    expect(ops('none')).not.toMatch(/ l S/);
+    expect(ops('none')).toContain('(10) Tj');
+  });
+
+  it('draws one line per element a sign points at', () => {
+    const tips = [
+      { x: 200, y: 100 },
+      { x: 200, y: 200 },
+    ];
+    expect(
+      overlayOps([labelOf({ tips })], 14, [1, 0, 0, -1, 0, 842], 'F').match(/ l S/g)
+    ).toHaveLength(2);
+  });
+});
+
+describe('layOutImage', () => {
+  it('fits a picture into the usable area of A4, turning the sheet for a wide one', () => {
+    const tall = layOutImage(800, 1000);
+    expect(tall.w).toBeLessThan(tall.h);
+    expect(tall.image.x0).toBeGreaterThanOrEqual(70.8);
+    const wide = layOutImage(2000, 1000);
+    expect(wide.w).toBeGreaterThan(wide.h);
+    expect((wide.image.x1 - wide.image.x0) / (wide.image.y1 - wide.image.y0)).toBeCloseTo(2);
+  });
+  it('takes the scan of a whole sheet as the sheet', () => {
+    const { image, w, h } = layOutImage(2480, 3508);
+    expect(image.x1 - image.x0).toBeCloseTo(w, 0);
+    expect(image.y1 - image.y0).toBeCloseTo(h, 0);
+  });
+});

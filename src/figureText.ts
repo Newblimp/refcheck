@@ -1,0 +1,202 @@
+import type { Lang } from './logic/constants.ts';
+
+// ── i18n: the figure editor ─────────────────────────────────────────────────
+// Split out of i18n.ts for the same reason as helpText.ts: only the figure
+// editor reads these, so they load with its chunk instead of on the critical
+// path. What the top bar shows (the Figures button, the drop hint) stays there.
+
+/** What is wrong with an export, in numbers. */
+export interface ExportGaps {
+  missing: string[];
+  unknown: string[];
+  loose: number;
+}
+
+const en = {
+  emptyTitle: 'Put the reference signs on your figures',
+  emptyBody:
+    'Drop a PDF or images here, paste a screenshot, or choose files. Everything stays on your computer.',
+  emptySteps: [
+    'Add the drawings',
+    'Click an element — its number is placed beside it with a leader line, and the next sign is ready',
+    'Export the finished figures as a PDF',
+  ],
+  choose: 'Choose PDF or images',
+  loading: 'Reading the file…',
+  addMore: 'Add figures',
+  sheetsLbl: 'Sheets',
+  signsLbl: 'SIGNS TO PLACE',
+  fig: (f: string) => `Fig. ${f}`,
+  sheet: (n: number) => `Sheet ${n}`,
+  figsLbl: 'Fig.',
+  figsHint:
+    'The figure numbers on this sheet, e.g. "1" or "2a, 2b". Decides which signs the text describes here.',
+  removeSheet: (s: string) => `Remove ${s}`,
+  progress: (n: number, total: number) => `${n} of ${total} signs placed`,
+  allPlaced: 'Every sign is on a figure',
+  noText:
+    'There is no description yet, so the signs cannot be checked. Type any number and click where it belongs.',
+  fromClaims: 'No description yet — checked against the claims',
+  fromList: 'No text yet — checked against your reference list',
+  typePh: 'Any sign…',
+  typeHint: 'Type a sign to place it — over the figure you can just type, without clicking here',
+  distribute: (n: number) => `Distribute ${n} around the figure`,
+  distributeHint:
+    'Puts all of them around the drawing at once; then click each element in turn to connect it',
+  distributeAll: (n: number) => `Distribute on all ${n} figures`,
+  distributeAllHint: 'Every figure gets the signs the description mentions with it',
+  gHere: (f: string) => `Described with ${f}`,
+  gMissing: 'On no figure yet',
+  gPlaced: 'On the figures',
+  gUnknown: 'Not in the description',
+  gUnknownClaims: 'Not in the claims',
+  gUnknownList: 'Not in the reference list',
+  gSkipped: 'Not needed',
+  claimsOnly: 'only in the claims',
+  nowSign: (s: string) => `now ${s} in the text`,
+  skip: (s: string) => `${s} is not needed in the figures`,
+  unskip: (s: string) => `${s} is needed after all`,
+  renumber: (s: string) => `Change ${s} on all figures`,
+  goTo: (sign: string, where: string) => `Show ${sign} on ${where}`,
+  printed: 'already printed in the drawing',
+  leaderLbl: 'Leader line',
+  leadLine: 'Line (L)',
+  leadArrow: 'Arrow (A)',
+  leadNone: 'No leader line (N)',
+  sizeLbl: 'Size of the signs',
+  smaller: 'Smaller signs',
+  larger: 'Larger signs',
+  tooSmall: 'Below the 3.2 mm that PCT Rule 11.13(h) and 37 CFR 1.84(p)(3) require',
+  undo: 'Undo (Ctrl+Z)',
+  redo: 'Redo (Ctrl+Y)',
+  zoomIn: 'Zoom in (Ctrl+wheel)',
+  zoomOut: 'Zoom out (Ctrl+wheel)',
+  zoomFit: 'Fit the sheet',
+  export: 'Export PDF',
+  exporting: 'Exporting…',
+  exportHint: 'All sheets with their signs, as one PDF (Ctrl+S)',
+  stageAria: 'Figure with its reference signs',
+  hintPlace: 'Click the element, or drag from it to where the number should go',
+  hintConnect: 'Click its element to connect it',
+  hintBare: 'Click where the number should stand',
+  hintMore: 'Shift keeps the number · ↓ next sign · Esc stops',
+  hintIdle: 'Type a number or pick one on the left · drag to move the sheet',
+  hintDone: (f: string) => `${f} has all its signs`,
+  hintNext: 'next sheet',
+  editAria: (s: string) => `Change reference sign ${s}`,
+  delete: 'Delete (Del)',
+  edit: 'Change the number (Enter)',
+  notInText: 'not in the text',
+  failed: (names: string[]) => `Could not be read: ${names.join(', ')}`,
+  failedHint: 'PDF, PNG, JPEG, WebP, GIF and SVG work; password-protected PDFs and TIFF do not.',
+  proseLeft: (n: number) => `${n} page${n === 1 ? '' : 's'} of text left out`,
+  proseAdd: 'Add anyway',
+  saveFailed:
+    'The figures could not be saved in this browser — export them before closing this tab.',
+  exported: (name: string) => `Exported ${name}`,
+  exportFailed: 'The PDF could not be written — nothing has been downloaded.',
+  exportGaps: (g: ExportGaps) => [
+    ...(g.missing.length ? [`on no figure: ${g.missing.join(', ')}`] : []),
+    ...(g.unknown.length ? [`on a figure, but not in the text: ${g.unknown.join(', ')}`] : []),
+    ...(g.loose ? [`${g.loose} without a leader line`] : []),
+  ],
+  exportRaster: (sheets: string[]) =>
+    `${sheets.join(', ')}: written as an image, because the source PDF is protected`,
+};
+
+export type FigStrings = typeof en;
+
+const de: FigStrings = {
+  emptyTitle: 'Bezugszeichen auf Ihre Figuren setzen',
+  emptyBody:
+    'PDF oder Bilder hierher ziehen, einen Screenshot einfügen oder Dateien wählen. Alles bleibt auf Ihrem Rechner.',
+  emptySteps: [
+    'Zeichnungen hinzufügen',
+    'Auf ein Element klicken — sein Bezugszeichen erscheint daneben mit Bezugslinie, das nächste ist bereit',
+    'Fertige Figuren als PDF exportieren',
+  ],
+  choose: 'PDF oder Bilder wählen',
+  loading: 'Datei wird gelesen…',
+  addMore: 'Figuren hinzufügen',
+  sheetsLbl: 'Blätter',
+  signsLbl: 'ZU SETZENDE ZEICHEN',
+  fig: (f) => `Fig. ${f}`,
+  sheet: (n) => `Blatt ${n}`,
+  figsLbl: 'Fig.',
+  figsHint:
+    'Die Figurennummern auf diesem Blatt, z. B. „1“ oder „2a, 2b“. Bestimmt, welche Zeichen der Text hier beschreibt.',
+  removeSheet: (s) => `${s} entfernen`,
+  progress: (n, total) => `${n} von ${total} Zeichen gesetzt`,
+  allPlaced: 'Alle Zeichen sind auf den Figuren',
+  noText:
+    'Noch keine Beschreibung vorhanden, die Zeichen können nicht geprüft werden. Beliebige Nummer tippen und an die Stelle klicken.',
+  fromClaims: 'Noch keine Beschreibung — geprüft gegen die Ansprüche',
+  fromList: 'Noch kein Text — geprüft gegen Ihre Bezugszeichenliste',
+  typePh: 'Beliebiges Zeichen…',
+  typeHint: 'Zeichen tippen, um es zu setzen — über der Figur genügt Tippen ohne Klick hierher',
+  distribute: (n) => `${n} um die Figur verteilen`,
+  distributeHint:
+    'Setzt alle auf einmal um die Zeichnung; danach der Reihe nach die Elemente anklicken',
+  distributeAll: (n) => `Auf alle ${n} Figuren verteilen`,
+  distributeAllHint: 'Jede Figur erhält die Zeichen, die die Beschreibung zu ihr nennt',
+  gHere: (f) => `Beschrieben zu ${f}`,
+  gMissing: 'Noch auf keiner Figur',
+  gPlaced: 'Auf den Figuren',
+  gUnknown: 'Nicht in der Beschreibung',
+  gUnknownClaims: 'Nicht in den Ansprüchen',
+  gUnknownList: 'Nicht in der Bezugszeichenliste',
+  gSkipped: 'Nicht benötigt',
+  claimsOnly: 'nur in den Ansprüchen',
+  nowSign: (s) => `im Text jetzt ${s}`,
+  skip: (s) => `${s} wird in den Figuren nicht benötigt`,
+  unskip: (s) => `${s} wird doch benötigt`,
+  renumber: (s) => `${s} auf allen Figuren ändern`,
+  goTo: (sign, where) => `${sign} auf ${where} zeigen`,
+  printed: 'bereits in der Zeichnung enthalten',
+  leaderLbl: 'Bezugslinie',
+  leadLine: 'Linie (L)',
+  leadArrow: 'Pfeil (A)',
+  leadNone: 'Keine Bezugslinie (N)',
+  sizeLbl: 'Größe der Zeichen',
+  smaller: 'Kleinere Zeichen',
+  larger: 'Größere Zeichen',
+  tooSmall: 'Unter den 3,2 mm nach Regel 11.13 h) PCT und 37 CFR 1.84(p)(3)',
+  undo: 'Rückgängig (Strg+Z)',
+  redo: 'Wiederholen (Strg+Y)',
+  zoomIn: 'Vergrößern (Strg+Mausrad)',
+  zoomOut: 'Verkleinern (Strg+Mausrad)',
+  zoomFit: 'Blatt einpassen',
+  export: 'PDF exportieren',
+  exporting: 'Wird exportiert…',
+  exportHint: 'Alle Blätter mit ihren Zeichen als eine PDF-Datei (Strg+S)',
+  stageAria: 'Figur mit ihren Bezugszeichen',
+  hintPlace: 'Element anklicken — oder von ihm dorthin ziehen, wo die Zahl stehen soll',
+  hintConnect: 'Zugehöriges Element anklicken, um es zu verbinden',
+  hintBare: 'Dorthin klicken, wo die Zahl stehen soll',
+  hintMore: 'Umschalt behält die Zahl · ↓ nächstes Zeichen · Esc beendet',
+  hintIdle: 'Zahl tippen oder links wählen · Ziehen verschiebt das Blatt',
+  hintDone: (f) => `${f} hat alle Zeichen`,
+  hintNext: 'nächstes Blatt',
+  editAria: (s) => `Bezugszeichen ${s} ändern`,
+  delete: 'Löschen (Entf)',
+  edit: 'Zahl ändern (Eingabe)',
+  notInText: 'nicht im Text',
+  failed: (names) => `Nicht lesbar: ${names.join(', ')}`,
+  failedHint:
+    'Möglich sind PDF, PNG, JPEG, WebP, GIF und SVG; nicht passwortgeschützte PDFs und TIFF.',
+  proseLeft: (n) => `${n} Textseite${n === 1 ? '' : 'n'} ausgelassen`,
+  proseAdd: 'Trotzdem hinzufügen',
+  saveFailed:
+    'Die Figuren konnten in diesem Browser nicht gespeichert werden — vor dem Schließen des Tabs exportieren.',
+  exported: (name) => `${name} exportiert`,
+  exportFailed: 'Die PDF-Datei konnte nicht geschrieben werden — es wurde nichts heruntergeladen.',
+  exportGaps: (g) => [
+    ...(g.missing.length ? [`auf keiner Figur: ${g.missing.join(', ')}`] : []),
+    ...(g.unknown.length ? [`auf einer Figur, aber nicht im Text: ${g.unknown.join(', ')}`] : []),
+    ...(g.loose ? [`${g.loose} ohne Bezugslinie`] : []),
+  ],
+  exportRaster: (sheets) =>
+    `${sheets.join(', ')}: als Bild geschrieben, weil die Quell-PDF geschützt ist`,
+};
+
+export const FIG: Record<Lang, FigStrings> = { en, de };

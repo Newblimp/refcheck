@@ -14,8 +14,16 @@ describe('fileKind', () => {
   it('singles out legacy .doc so the user gets a useful message', () => {
     expect(fileKind('old draft.doc')).toBe('legacyDoc');
   });
+  it('recognises drawings: PDFs and the images a browser can show', () => {
+    for (const name of ['figs.pdf', 'FIG1.PNG', 'scan.jpeg', 'scan.jpg', 'a.webp', 'b.svg'])
+      expect(fileKind(name), name).toBe('figure');
+    // A pasted screenshot need not have a telling name.
+    expect(fileKind('image', 'image/png')).toBe('figure');
+    // Most browsers cannot decode TIFF, but the figure editor is the one that
+    // can say so; "not a .docx" would be no help.
+    expect(fileKind('scan.tiff')).toBe('figure');
+  });
   it('rejects everything else', () => {
-    expect(fileKind('spec.pdf')).toBe('unsupported');
     expect(fileKind('notes.txt')).toBe('unsupported');
     expect(fileKind('')).toBe('unsupported');
     expect(fileKind(undefined)).toBe('unsupported');

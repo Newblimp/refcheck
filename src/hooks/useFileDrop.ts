@@ -7,10 +7,10 @@ import { useEffect, useState, useRef } from 'react';
 // and only a preventDefault that the browser sees on BOTH dragover and drop
 // suppresses it. dragenter/dragleave are counted because they also fire for
 // every child element the pointer crosses.
-export function useFileDrop(onFile: (file: File) => void): boolean {
+export function useFileDrop(onFiles: (files: File[]) => void): boolean {
   const [dragging, setDragging] = useState(false);
-  const cb = useRef(onFile);
-  cb.current = onFile;
+  const cb = useRef(onFiles);
+  cb.current = onFiles;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -43,8 +43,8 @@ export function useFileDrop(onFile: (file: File) => void): boolean {
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      const file = e.dataTransfer?.files?.[0];
-      if (file) cb.current?.(file);
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (files.length) cb.current?.(files);
     };
     // A drag abandoned with Escape, or ended outside the window, fires neither
     // drop nor a balancing dragleave.

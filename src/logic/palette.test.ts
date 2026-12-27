@@ -13,7 +13,10 @@ import { readFileSync } from 'node:fs';
 // small text somewhere (the multi-word badge is 10px, the import language tag is
 // 11px), so 4.5 is the right bar rather than the 3:1 large-text allowance.
 
-const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const css = read('styles.css');
+/** Every rule the app ships: the figure editor keeps its own in a lazy chunk. */
+const allCss = css + read('figures.css');
 
 type Palette = Record<string, string>;
 
@@ -135,7 +138,7 @@ describe.each(['dark', 'light'])('%s theme contrast', (theme) => {
 describe('stylesheet colour discipline', () => {
   it('never combines a text colour with a partial opacity', () => {
     const offenders = [];
-    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const [, selector, body] of allCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       const opacity = /(?:^|[;\s])opacity:\s*([\d.]+)/.exec(body);
       if (!opacity) continue;
       const value = Number(opacity[1]);
@@ -160,7 +163,7 @@ describe('stylesheet colour discipline', () => {
   // and `inherit` are not colours in this sense and are allowed by name.
   it('paints text with tokens, never with literal colours', () => {
     const literals = [];
-    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const [, selector, body] of allCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       for (const [, value] of body.matchAll(/(?:^|[;\s])color:\s*([^;]+)/g)) {
         const v = value.trim();
         if (/^var\(--/.test(v) || ['inherit', 'currentColor', 'transparent'].includes(v)) continue;

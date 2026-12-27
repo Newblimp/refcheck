@@ -47,6 +47,11 @@ export default defineConfig({
     ],
   },
   build: {
+    // One stylesheet, tracked by no chunk. With code splitting on, Vite records
+    // it as a dependency of the entry chunk, so a lazy chunk that loads another
+    // lazy one (Figures → exportPdf) preloads it first — and inlineCssPlugin has
+    // deleted that file, so the import failed with it.
+    cssCodeSplit: false,
     // Terser rather than Vite's default esbuild. This is the only lever left on
     // the critical path that actually moves it: measured against this bundle it
     // takes the entry chunk 29.0 KB → 27.9 KB gzipped and the lazy .docx chunk
@@ -71,7 +76,16 @@ export default defineConfig({
         // re-downloaded all of it; split, the service worker's install carries
         // the unchanged vendor chunk over from the previous build's cache (see
         // sw.js) instead of refetching it.
-        manualChunks: { vendor: ['preact', 'preact/compat', 'preact/hooks'] },
+        //
+        // The same argument, at twenty times the size, for the libraries behind
+        // the .docx round trip and the figure export: named here so they do not
+        // share a hash with the app code that calls them. (pdf.js needs no entry
+        // — it is a dynamic import of its own, so it already is one chunk.)
+        manualChunks: {
+          vendor: ['preact', 'preact/compat', 'preact/hooks'],
+          zip: ['fflate'],
+          pdflib: ['pdf-lib'],
+        },
       },
     },
   },

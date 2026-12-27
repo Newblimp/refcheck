@@ -44,6 +44,20 @@ export const BINDINGS: { keys: string[]; desc: PlainHelpKey }[] = [
   { keys: ['Esc'], desc: 'keyEsc' },
 ];
 
+/** The figure editor's own, in the order they are needed while placing signs. */
+export const FIG_BINDINGS: typeof BINDINGS = [
+  { keys: ['0–9'], desc: 'figType' },
+  { keys: ['↓ ↑'], desc: 'figStep' },
+  { keys: ['← →'], desc: 'figTurn' },
+  { keys: ['Shift', 'click'], desc: 'figKeep' },
+  { keys: ['mod', 'click'], desc: 'figLink' },
+  { keys: ['Alt', 'click'], desc: 'figBare' },
+  { keys: ['L / A / N'], desc: 'figStyle' },
+  { keys: ['Enter / Del'], desc: 'figEdit' },
+  { keys: ['mod', 'Z'], desc: 'figUndo' },
+  { keys: ['Esc'], desc: 'figStop' },
+];
+
 export function HelpDialog({ lang, onClose }: HelpDialogProps) {
   const t = HELP[lang] || HELP.en;
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -86,6 +100,26 @@ export function HelpDialog({ lang, onClose }: HelpDialogProps) {
   }, [onClose]);
 
   const mod = modLabel(lang);
+  const keyName = (k: string) => (k === 'mod' ? mod : k === 'click' ? t.helpClick : k);
+  const table = (bindings: typeof BINDINGS) => (
+    <table className="help-keys">
+      <tbody>
+        {bindings.map((b) => (
+          <tr key={b.desc}>
+            <td>
+              {b.keys.map((k, i) => (
+                <span key={i}>
+                  {i > 0 && <span className="help-plus">+</span>}
+                  <kbd>{keyName(k)}</kbd>
+                </span>
+              ))}
+            </td>
+            <td>{t[b.desc]}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 
   return (
     <div className="help-scrim" onClick={onClose}>
@@ -112,23 +146,9 @@ export function HelpDialog({ lang, onClose }: HelpDialogProps) {
         </ul>
 
         <h3 className="help-sub">{t.helpKeysTitle}</h3>
-        <table className="help-keys">
-          <tbody>
-            {BINDINGS.map((b) => (
-              <tr key={b.desc}>
-                <td>
-                  {b.keys.map((k, i) => (
-                    <span key={i}>
-                      {i > 0 && <span className="help-plus">+</span>}
-                      <kbd>{k === 'mod' ? mod : k}</kbd>
-                    </span>
-                  ))}
-                </td>
-                <td>{t[b.desc]}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {table(BINDINGS)}
+        <h3 className="help-sub">{t.helpFigKeysTitle}</h3>
+        {table(FIG_BINDINGS)}
       </div>
     </div>
   );

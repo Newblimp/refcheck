@@ -21,10 +21,11 @@ export interface MeasuredFile {
   gzip: number;
 }
 
-/** The two ceilings, in bytes of gzipped transfer. */
+/** The three ceilings, in bytes of gzipped transfer. */
 export interface Budgets {
   critical: number;
   total: number;
+  engine: number;
 }
 
 /**
@@ -32,15 +33,20 @@ export interface Budgets {
  *
  * `critical` is what must arrive before the app can render: the HTML document
  * (which now carries the stylesheet inline) plus the entry chunk and everything
- * it statically imports. `total` is the whole precached shell, which is what a
- * first visit ends up storing for offline use.
+ * it statically imports. `total` is the precached shell, which is what a first
+ * visit ends up storing for offline use — all of it except `engine`: the two
+ * third-party PDF libraries behind the figure editor. They are ten times the
+ * rest of the app, so counted together they would hide any growth in it; they
+ * change only when the dependency is upgraded, and the service worker carries
+ * them over from one deploy to the next.
  *
  * These are ceilings with deliberate headroom, not targets — a build that lands
  * near one is a build worth looking at.
  */
 export const BUDGETS: Budgets = {
   critical: 50 * 1024,
-  total: 70 * 1024,
+  total: 100 * 1024,
+  engine: 720 * 1024,
 };
 
 /**
@@ -50,22 +56,31 @@ export const BUDGETS: Budgets = {
  * bytes leave the entry chunk and are counted against `critical` again under
  * their own name, plus the chunk's own overhead.
  */
-const LAZY = /^assets\/(importDoc|Bee|HelpDialog|ClaimTree)-|\.svg$/;
+const LAZY =
+  /^assets\/(importDoc|zip|Bee|HelpDialog|ClaimTree|Figures|exportPdf|refsign-sans)-|\.svg$/;
+
+/** pdf.js (with its worker) and pdf-lib. */
+const ENGINE = /^assets\/(pdf|pdf\.worker\.min|pdflib)-/;
 
 /** Compare a measured bundle against the budgets. */
 export function checkBudget(
   files: MeasuredFile[],
   budgets: Budgets
-): { critical: number; total: number; failures: string[] } {
-  const critical = files.filter((f) => !LAZY.test(f.name)).reduce((sum, f) => sum + f.gzip, 0);
-  const total = files.reduce((sum, f) => sum + f.gzip, 0);
+): { critical: number; total: number; engine: number; failures: string[] } {
+  const size = (some: MeasuredFile[]) => some.reduce((sum, f) => sum + f.gzip, 0);
+  const shell = files.filter((f) => !ENGINE.test(f.name));
+  const critical = size(shell.filter((f) => !LAZY.test(f.name)));
+  const total = size(shell);
+  const engine = size(files) - total;
 
   const failures: string[] = [];
   if (critical > budgets.critical)
     failures.push(`critical path ${kb(critical)} exceeds budget ${kb(budgets.critical)}`);
   if (total > budgets.total)
     failures.push(`total shell ${kb(total)} exceeds budget ${kb(budgets.total)}`);
-  return { critical, total, failures };
+  if (engine > budgets.engine)
+    failures.push(`PDF libraries ${kb(engine)} exceed budget ${kb(budgets.engine)}`);
+  return { critical, total, engine, failures };
 }
 
 const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
@@ -96,12 +111,13 @@ export function measure(dir: string): MeasuredFile[] {
 if (process.argv[1] && process.argv[1].endsWith('budget.ts')) {
   const dir = process.argv[2] || 'dist';
   const files = measure(dir);
-  const { critical, total, failures } = checkBudget(files, BUDGETS);
+  const { critical, total, engine, failures } = checkBudget(files, BUDGETS);
 
   for (const f of [...files].sort((a, b) => b.gzip - a.gzip))
     console.log(`  ${kb(f.gzip).padStart(9)}  ${f.name}`);
   console.log(`\n  critical path  ${kb(critical)} / ${kb(BUDGETS.critical)}`);
   console.log(`  total shell    ${kb(total)} / ${kb(BUDGETS.total)}`);
+  console.log(`  PDF libraries  ${kb(engine)} / ${kb(BUDGETS.engine)}`);
 
   if (failures.length) {
     console.error('\nPayload budget exceeded:');

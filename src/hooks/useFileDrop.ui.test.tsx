@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, act } from '@testing-library/preact';
 import { useFileDrop } from './useFileDrop.ts';
 
-function Harness({ onFile }: { onFile: (file: File) => void }) {
+function Harness({ onFile }: { onFile: (files: File[]) => void }) {
   const dragging = useFileDrop(onFile);
   return <div data-testid="state">{dragging ? 'dragging' : 'idle'}</div>;
 }
@@ -58,13 +58,13 @@ describe('useFileDrop', () => {
     expect(getByTestId('state')).toHaveTextContent('idle');
   });
 
-  it('passes the dropped file on and clears the state', () => {
+  it('passes every dropped file on and clears the state', () => {
     const onFile = vi.fn();
-    const file = new File(['x'], 'a.docx');
+    const files = [new File(['x'], 'fig1.png'), new File(['y'], 'fig2.png')];
     const { getByTestId } = render(<Harness onFile={onFile} />);
     fire(dragEvent('dragenter'));
-    fire(dragEvent('drop', { files: [file] }));
-    expect(onFile).toHaveBeenCalledWith(file);
+    fire(dragEvent('drop', { files }));
+    expect(onFile).toHaveBeenCalledWith(files);
     expect(getByTestId('state')).toHaveTextContent('idle');
   });
 
