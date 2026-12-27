@@ -62,6 +62,18 @@ export function inlineStylesheets(
 }
 
 /**
+ * Names of the chunks that still mention a file that is about to be deleted.
+ * Vite writes a chunk's stylesheets into its preload list, and a preload that
+ * 404s rejects the whole dynamic import — which no test sees and the dev server
+ * hides, because both answer for the missing file.
+ */
+export const chunksNaming = (
+  key: string,
+  bundle: Record<string, { type: string; code?: string }>
+): string[] =>
+  Object.keys(bundle).filter((k) => bundle[k]?.type === 'chunk' && bundle[k].code?.includes(key));
+
+/**
  * Vite plugin: inline the bundled CSS into index.html and drop the CSS asset.
  *
  * `generateBundle` rather than `transformIndexHtml` because the asset has to be
@@ -70,6 +82,7 @@ export function inlineStylesheets(
  */
 export function inlineCssPlugin(): Plugin {
   let base = '/';
+  const removed: string[] = [];
   return {
     name: 'refcheck-inline-css',
     apply: 'build',
@@ -97,6 +110,16 @@ export function inlineCssPlugin(): Plugin {
       for (const href of inlined) {
         const key = href.startsWith(prefix) ? href.slice(prefix.length) : href.replace(/^\//, '');
         delete bundle[key];
+        removed.push(key);
+      }
+    },
+    // Not in generateBundle: Vite fills in the preload lists after this plugin's
+    // turn there.
+    writeBundle(_options: Rollup.NormalizedOutputOptions, bundle: Rollup.OutputBundle) {
+      for (const key of removed) {
+        const users = chunksNaming(key, bundle);
+        if (users.length)
+          this.error(`${users.join(', ')} would load ${key}, which has been inlined and removed`);
       }
     },
   };

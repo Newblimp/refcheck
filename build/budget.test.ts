@@ -25,14 +25,16 @@ describe('checkBudget', () => {
   });
 
   it('passes a bundle inside both budgets', () => {
-    expect(checkBudget(files, { critical: 50 * K, total: 70 * K }).failures).toEqual([]);
+    expect(checkBudget(files, { ...BUDGETS, critical: 50 * K, total: 70 * K }).failures).toEqual(
+      []
+    );
   });
 
   it('fails on a critical path that has grown', () => {
     // The regression this exists to catch: an import that quietly lands in the
     // entry chunk, or a web font creeping back into the stylesheet.
     const fat = [...files, { name: 'assets/space-grotesk.woff2', gzip: 14 * K }];
-    const { failures } = checkBudget(fat, { critical: 50 * K, total: 200 * K });
+    const { failures } = checkBudget(fat, { ...BUDGETS, critical: 50 * K, total: 200 * K });
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatch(/critical path/);
   });
@@ -41,7 +43,7 @@ describe('checkBudget', () => {
     // A lazy chunk is still downloaded and stored by the service worker, so it
     // cannot be unbounded just because it is deferred.
     const fat = [...files, { name: 'assets/importDoc-x.js', gzip: 40 * K }];
-    const { failures } = checkBudget(fat, { critical: 50 * K, total: 70 * K });
+    const { failures } = checkBudget(fat, { ...BUDGETS, critical: 50 * K, total: 70 * K });
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatch(/total shell/);
   });
@@ -50,20 +52,38 @@ describe('checkBudget', () => {
     // Deferring a chunk and forgetting to list it here reports the win as a
     // loss: the bytes leave the entry chunk and are counted again under their
     // own name. Each of these is reached only by a user action (the claim tree:
-    // switching to claims mode).
+    // switching to claims mode; the figure editor: opening it).
     for (const name of [
       'assets/importDoc-x.js',
       'assets/Bee-x.js',
       'assets/HelpDialog-x.js',
       'assets/ClaimTree-x.js',
+      'assets/zip-x.js',
+      'assets/Figures-x.js',
+      'assets/exportPdf-x.js',
+      'assets/refsign-sans-x.ttf',
     ]) {
       const { critical } = checkBudget([...files, { name, gzip: 9 * K }], BUDGETS);
       expect(critical, name).toBe(44 * K);
     }
   });
 
+  it('holds the PDF libraries to a ceiling of their own', () => {
+    // At ten times the rest of the app they would hide any growth in it.
+    const engine = [
+      { name: 'assets/pdf-x.js', gzip: 100 * K },
+      { name: 'assets/pdf.worker.min-x.mjs', gzip: 400 * K },
+      { name: 'assets/pdflib-x.js', gzip: 170 * K },
+    ];
+    const res = checkBudget([...files, ...engine], BUDGETS);
+    expect(res).toMatchObject({ critical: 44 * K, total: 62 * K, engine: 670 * K, failures: [] });
+    const { failures } = checkBudget([...files, ...engine], { ...BUDGETS, engine: 600 * K });
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatch(/PDF libraries/);
+  });
+
   it('reports both budgets when both are blown', () => {
-    expect(checkBudget(files, { critical: 1, total: 1 }).failures).toHaveLength(2);
+    expect(checkBudget(files, { ...BUDGETS, critical: 1, total: 1 }).failures).toHaveLength(2);
   });
 
   it('ships budgets the current build actually meets', () => {

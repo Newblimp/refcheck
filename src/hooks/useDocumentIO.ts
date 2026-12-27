@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { fileKind } from '../logic/fileKind.ts';
+import { download } from './download.ts';
 import { useFileDrop } from './useFileDrop.ts';
 import type { ExportResult, ImportResult, RefListStatus } from '../logic/importDoc.ts';
 import type { Lang } from '../logic/constants.ts';
@@ -71,9 +72,11 @@ export interface DocumentIOOpts {
   buffers: IOBuffers;
   /** Load a document (or an undo) into App. */
   apply: (next: IOBuffers & { lang: Lang }) => void;
+  /** PDFs and pictures belong to the figure editor, whichever way they came in. */
+  onFigures: (files: File[]) => void;
 }
 
-export function useDocumentIO({ t, lang, buffers, apply }: DocumentIOOpts) {
+export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIOOpts) {
   // The parsed source document plus the paragraph provenance round-trip export
   // needs. Deliberately NOT persisted — a 200 KB document would blow the
   // localStorage quota alongside the text buffers — so a refresh keeps the text
@@ -93,6 +96,8 @@ export function useDocumentIO({ t, lang, buffers, apply }: DocumentIOOpts) {
   tRef.current = t;
   const applyRef = useRef(apply);
   applyRef.current = apply;
+  const figuresRef = useRef(onFigures);
+  figuresRef.current = onFigures;
 
   const handleFile = useCallback(async (file: File) => {
     const kind = fileKind(file?.name);
@@ -150,17 +155,30 @@ export function useDocumentIO({ t, lang, buffers, apply }: DocumentIOOpts) {
     });
   }, []);
 
-  const dragging = useFileDrop(handleFile);
+  // Drawings go to the figure editor together, however many there are; of
+  // anything else the first is taken, as there is one text to replace.
+  const handleFiles = useCallback(
+    (files: File[]) => {
+      const isFigure = (f: File) => fileKind(f.name, f.type) === 'figure';
+      const figures = files.filter(isFigure);
+      const other = files.find((f) => !isFigure(f));
+      if (figures.length) figuresRef.current(figures);
+      if (other) void handleFile(other);
+    },
+    [handleFile]
+  );
+
+  const dragging = useFileDrop(handleFiles);
 
   const pickFile = useCallback(
     (e: Event) => {
       const input = e.target;
       if (!(input instanceof HTMLInputElement)) return;
-      const file = input.files?.[0];
+      const files = [...(input.files ?? [])];
       input.value = ''; // re-selecting the same file must fire change again
-      if (file) void handleFile(file);
+      handleFiles(files);
     },
-    [handleFile]
+    [handleFiles]
   );
 
   const openPicker = useCallback(() => fileRef.current?.click(), []);
@@ -211,17 +229,11 @@ export function useDocumentIO({ t, lang, buffers, apply }: DocumentIOOpts) {
       if (skipped) setReport({ kind: 'warn', messageKey: skipped });
     }
     const base = imported?.fileName ? imported.fileName.replace(/\.docm?x?$/i, '') : 'refcheck';
-    const blob = new Blob([bytes as BlobPart], {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${base}-checked.docx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    download(
+      bytes,
+      `${base}-checked.docx`,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
   }, [imported]);
 
   return {

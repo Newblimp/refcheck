@@ -1,17 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import { T } from './i18n.ts';
 import { HELP } from './helpText.ts';
-import { BINDINGS } from './components/HelpDialog.tsx';
+import { FIG } from './figureText.ts';
+import { BINDINGS, FIG_BINDINGS } from './components/HelpDialog.tsx';
 
 // A missing key renders as "undefined" silently, so parity between the two
 // languages is enforced here instead of being discovered in the UI.
 //
-// HELP is checked by the same rules as T. It is a separate module only because
-// it loads with the help dialog rather than on the critical path (see
-// helpText.js); splitting it must not also split it out of this guard.
+// HELP and FIG are checked by the same rules as T. They are separate modules only
+// because they load with the help dialog and the figure editor rather than on the
+// critical path; splitting them must not also split them out of this guard.
 describe.each([
   ['T', T],
   ['HELP', HELP],
+  ['FIG', FIG],
 ])('i18n: %s', (_name, table) => {
   it('EN and DE define exactly the same keys', () => {
     expect(Object.keys(table.de).sort()).toEqual(Object.keys(table.en).sort());
@@ -37,7 +39,7 @@ describe('i18n: the help split', () => {
   it('describes every keyboard binding the dialog renders, in both languages', () => {
     // BINDINGS names its descriptions by key; one that moved to the wrong side
     // of the split renders as an empty table cell rather than failing loudly.
-    for (const b of BINDINGS) {
+    for (const b of [...BINDINGS, ...FIG_BINDINGS]) {
       for (const lang of ['en', 'de'] as const) {
         expect(HELP[lang][b.desc], `${lang}.${b.desc}`).toBeTruthy();
       }

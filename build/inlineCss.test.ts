@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { inlineStylesheets, stripHtmlComments } from './inlineCss.ts';
+import { chunksNaming, inlineStylesheets, stripHtmlComments } from './inlineCss.ts';
 
 const HTML = `<!doctype html><html><head><title>x</title>
 <link rel="stylesheet" crossorigin href="/refcheck/assets/index-abc123.css">
@@ -56,5 +56,18 @@ describe('stripHtmlComments', () => {
     expect(stripHtmlComments(html)).toBe(
       '<!doctype html>\n<body>\n    <div id="root"></div>\n</body>'
     );
+  });
+});
+
+describe('chunksNaming', () => {
+  it('finds a chunk that would preload the deleted stylesheet', () => {
+    // A lazy chunk importing another one listed the entry's stylesheet among
+    // its preloads; the file is gone, so the import would have failed.
+    const bundle = {
+      'assets/Figures-x.js': { type: 'chunk', code: 'm.f=["assets/a.js","assets/index-x.css"]' },
+      'assets/Bee-x.js': { type: 'chunk', code: 'm.f=["assets/a.js"]' },
+      'index.html': { type: 'asset' },
+    };
+    expect(chunksNaming('assets/index-x.css', bundle)).toEqual(['assets/Figures-x.js']);
   });
 });

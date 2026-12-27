@@ -17,6 +17,13 @@ as its last noun. Right-click a term in the text to widen or reduce it by hand.
 Word `.docx` files can be dragged straight in; description and claims are found by their
 headings, and edits can be written back into the original file.
 
+**Figures**: add a PDF or images of the drawings and put the reference signs on them. Click an
+element and its number is placed beside it with a leader line or an arrow, and the next sign
+described with that figure is ready; or distribute all of them at once and click the elements
+to connect them. It shows which signs of the text are on no figure yet, warns about signs the
+text does not contain, and exports the finished figures as one PDF with the original drawings
+untouched underneath.
+
 ## Live app
 
 Served via GitHub Pages — just open the link, nothing to install:
@@ -25,7 +32,9 @@ Served via GitHub Pages — just open the link, nothing to install:
 It runs entirely in the browser (no backend, no account) and works fully offline
 after the first visit — a service worker precaches the app shell at install time, the
 stylesheet is inlined into the page and there are no web fonts, so no network requests
-remain once it's loaded. The whole thing is **41.8 KB over the wire across 3 requests**.
+remain once it's loaded. Opening it takes **43.3 KB over the wire across 3 requests**; the PDF
+libraries behind the figure editor (about 670 KB) follow in the background, once, so that
+figures work offline too.
 You can also install it (Add to Home Screen / desktop PWA install) for a standalone
 offline app.
 
@@ -53,6 +62,14 @@ CI runs `format:check`, `typecheck` and the tests on every push and pull request
 > Note: because the app uses native ES modules, open it through the dev/preview server
 > (or the live Page) — opening `index.html` directly from the filesystem won't work.
 
+## Third-party material
+
+Exported figures embed Arial from your own computer (Chrome and Edge, after you allow it). Where
+that is not possible they embed `src/assets/refsign-sans.ttf`, a renamed subset of Liberation
+Sans with the same widths, under the SIL Open Font License 1.1
+([licence text](./src/assets/refsign-sans-OFL.txt)). `src/assets/bee.svg` is from Noto Color
+Emoji (Apache-2.0).
+
 ## Project layout
 
 | Path                           | Purpose                                                                                                                          |
@@ -66,8 +83,10 @@ CI runs `format:check`, `typecheck` and the tests on every push and pull request
 | `src/i18n.ts`                  | English/German UI strings                                                                                                        |
 | `src/logic/`                   | Pure, framework-free logic (tokenizer, stemming, extraction, claim graph, `.docx` read/write, reference list) — covered by tests |
 | `src/logic/errorKinds.ts`      | The table of error categories — the one place that knows a category exists                                                       |
+| `src/logic/figures/`           | The figure editor's logic: automatic placement, the check against the text, PDF export                                           |
 | `src/hooks/`                   | Hooks (state persistence, hotkeys, file drop, editor sync, `.docx` I/O)                                                          |
 | `src/components/`              | Components (`App`, `TopBar`, `StatusBar`, `Sidebar`, `SignCard`, `ErrorCard`, `RefList`, `CtxMenu`)                              |
+| `src/components/figures/`      | The figure editor (loaded on demand)                                                                                             |
 | `src/**/*.test.ts(x)`          | Vitest unit tests (logic in `node`, `*.ui.test.tsx` in `jsdom`)                                                                  |
 | `tsconfig*.json`               | The three TypeScript projects `npm run typecheck` runs                                                                           |
 | `docs/architecture-review.md`  | Architecture review: what is load-bearing, and what was restructured                                                             |

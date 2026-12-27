@@ -1,0 +1,593 @@
+/* THE FIGURE EDITOR. A stylesheet of its own because it travels in the editor's
+   lazy chunk (Figures.tsx renders it as a <style>) — styles.css is inlined into
+   index.html, where every rule costs every visit. Same tokens, same rules:
+   palette.test.ts reads both files. */
+.figs-root {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.figs {
+  display: grid;
+  flex: 1;
+  grid-template-columns: clamp(230px, 22%, 300px) 1fr 136px;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.fig-main-btn {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  color: var(--on-accent);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 13px;
+  white-space: nowrap;
+}
+.fig-main-btn:hover:not(:disabled) {
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+.fig-main-btn:disabled {
+  cursor: progress;
+}
+
+/* Nothing uploaded yet */
+.figs-empty {
+  align-items: center;
+  align-self: center;
+  border: 2px dashed var(--border2);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: auto;
+  max-width: min(560px, 92vw);
+  padding: 38px 44px;
+  text-align: center;
+}
+.figs-empty h2 {
+  font-size: 18px;
+}
+.figs-empty p {
+  color: var(--text-muted);
+}
+.figs-empty ol {
+  color: var(--text-dim);
+  display: grid;
+  font-size: 13px;
+  gap: 6px;
+  margin-top: 6px;
+  padding-left: 18px;
+  text-align: left;
+}
+
+/* The signs */
+.fig-signs {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.fig-top {
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.fig-top .fig-main-btn,
+.fig-top .file-btn {
+  white-space: normal;
+}
+.fig-progress {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.fig-track {
+  background: var(--surface2);
+  border-radius: 3px;
+  display: block;
+  height: 5px;
+  margin-top: 5px;
+  overflow: hidden;
+}
+.fig-track span {
+  background: var(--ok);
+  display: block;
+  height: 100%;
+  transition: width 0.2s;
+}
+.fig-note {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.fig-type {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  padding: 6px 10px;
+  width: 100%;
+}
+.fig-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  scrollbar-width: thin;
+}
+.fig-list .sec-hdr {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 6px;
+}
+.fig-row {
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  gap: 7px;
+  padding: 3px 6px;
+}
+.fig-row:hover {
+  background: var(--surface2);
+}
+.fig-row.armed {
+  background: var(--accent-glow);
+  border-color: var(--accent);
+}
+.fig-row .sign-n {
+  font-size: 13px;
+  min-width: 26px;
+}
+.fig-row.bad .sign-n {
+  color: var(--warn);
+}
+.fig-term {
+  color: var(--text-muted);
+  flex: 1;
+  font-size: 12.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fig-at {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.5;
+  max-width: 64px;
+  overflow: hidden;
+  padding: 0 5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fig-at:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fig-at.printed {
+  border-style: dashed;
+}
+.fig-act {
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0;
+  padding: 3px 5px;
+}
+.fig-row:hover .fig-act,
+.fig-thumb:hover .fig-act,
+.fig-act:focus-visible {
+  opacity: 1;
+}
+.fig-act:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.fig-fix {
+  align-items: center;
+  color: var(--warn);
+  display: flex;
+  font-size: 11.5px;
+  gap: 8px;
+  padding: 0 6px 5px 39px;
+}
+
+/* The tools */
+.fig-mid {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.fig-tools {
+  align-items: center;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 12px;
+}
+.fig-name {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fig-name input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  margin-left: 6px;
+  padding: 3px 7px;
+}
+.fig-group {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 12px;
+  gap: 2px;
+}
+.fig-group button {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  height: 28px;
+  justify-content: center;
+  min-width: 28px;
+}
+.fig-group button:hover:not(:disabled) {
+  background: var(--surface2);
+  color: var(--text);
+}
+.fig-group button:disabled svg {
+  opacity: 0.35;
+}
+.fig-small {
+  color: var(--warn);
+}
+
+/* The figure. The paper is white in both themes, because it is white in the
+   file — so everything drawn on it takes its colours from here, not from the
+   theme around it. */
+.fig-scroll {
+  --paper: #ffffff;
+  --ink: #000000;
+  --pick: #0b57d0;
+  --pick-bg: rgba(11, 87, 208, 0.12);
+  --next: #6b2fb3;
+  --bad: #b3261e;
+  --bad-bg: rgba(179, 38, 30, 0.12);
+  background: var(--bg);
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  /* What the sheet's offsetLeft/Top are measured from (Stage.tsx scrolls by them). */
+  position: relative;
+}
+.fig-scroll:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.fig-page {
+  background: var(--paper);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+  margin: auto;
+  position: relative;
+}
+.fig-bitmap canvas {
+  display: block;
+  height: 100%;
+  inset: 0;
+  position: absolute;
+  width: 100%;
+}
+.fig-busy {
+  color: var(--ink);
+  left: 50%;
+  position: absolute;
+  top: 40%;
+  transform: translateX(-50%);
+}
+.fig-page svg {
+  cursor: grab;
+  display: block;
+  height: 100%;
+  inset: 0;
+  overflow: visible;
+  position: absolute;
+  user-select: none;
+  width: 100%;
+}
+.fig-page svg.armed {
+  cursor: crosshair;
+}
+.fl text {
+  fill: var(--ink);
+  font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+  pointer-events: none;
+  text-anchor: middle;
+}
+.fl-ink {
+  fill: none;
+  pointer-events: none;
+  stroke: var(--ink);
+  stroke-linecap: round;
+}
+.fl-head {
+  fill: var(--ink);
+  pointer-events: none;
+}
+.fl-box {
+  cursor: move;
+  fill: transparent;
+  stroke-width: 1.5px;
+  touch-action: none;
+  vector-effect: non-scaling-stroke;
+}
+.fl:hover .fl-box {
+  stroke: var(--pick);
+}
+.fl.loose .fl-box {
+  fill: rgba(255, 255, 255, 0.85);
+  stroke: var(--next);
+  stroke-dasharray: 3 3;
+}
+.fl.bad .fl-box {
+  fill: var(--bad-bg);
+  stroke: var(--bad);
+}
+.fl.sel .fl-box,
+.fl.hot .fl-box {
+  fill: var(--pick-bg);
+  stroke: var(--pick);
+}
+.fl-link,
+.fl-tip {
+  cursor: crosshair;
+  fill: var(--paper);
+  stroke: var(--pick);
+  stroke-width: 1.5px;
+  touch-action: none;
+  vector-effect: non-scaling-stroke;
+}
+.fl-tip {
+  cursor: move;
+}
+.fl-link {
+  visibility: hidden;
+}
+.fl:hover .fl-link,
+.fl.sel .fl-link {
+  visibility: visible;
+}
+.fl.ghost {
+  pointer-events: none;
+}
+.fl.ghost text,
+.fl.ghost .fl-head {
+  fill: var(--next);
+}
+.fl.ghost .fl-ink {
+  stroke: var(--next);
+}
+.fl.ghost .fl-box {
+  stroke: none;
+}
+.fig-edit {
+  background: var(--bg);
+  border: 2px solid var(--accent);
+  border-radius: 5px;
+  color: var(--text);
+  font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+  text-align: center;
+  width: 4.5em;
+}
+.fig-page .fig-edit {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.fig-edit[aria-invalid='true'] {
+  border-color: var(--warn);
+}
+.fig-bar {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 7px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+  display: flex;
+  position: absolute;
+  transform: translate(-50%, -100%);
+}
+.fig-bar button {
+  background: none;
+  border: 0;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 14px;
+  height: 26px;
+  width: 28px;
+}
+.fig-bar button:hover {
+  color: var(--accent);
+}
+/* Follows the pointer, so what comes next is read where the eyes already are. */
+.fig-chip {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+  color: var(--text);
+  font-size: 12px;
+  left: 0;
+  padding: 2px 8px;
+  pointer-events: none;
+  position: fixed;
+  top: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  z-index: 20;
+}
+.fig-chip.on {
+  visibility: visible;
+}
+.fig-chip em,
+.fig-hint em {
+  color: var(--warn);
+  font-style: normal;
+}
+.fig-hint {
+  align-items: center;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 2px 14px;
+  min-height: 34px;
+  padding: 5px 12px;
+}
+.fig-hint b {
+  color: var(--accent);
+  font-size: 13px;
+}
+.fig-more {
+  color: var(--text-dim);
+}
+.fig-done {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+/* The sheets. Room below for the fixed Reset button. */
+.fig-strip {
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 10px 10px 56px;
+  scrollbar-width: thin;
+}
+.fig-strip .file-btn {
+  white-space: normal;
+}
+.fig-thumb {
+  position: relative;
+}
+.fig-thumb-open {
+  background: none;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: block;
+  font-family: var(--font-ui);
+  padding: 4px;
+  width: 100%;
+}
+.fig-thumb.active .fig-thumb-open {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.fig-thumb-pic {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  display: block;
+  overflow: hidden;
+  width: 100%;
+}
+.fig-thumb-pic canvas {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+.fig-thumb-name {
+  display: flex;
+  font-size: 11.5px;
+  gap: 4px;
+  justify-content: space-between;
+  padding-top: 3px;
+}
+.fig-thumb-n {
+  color: var(--ok);
+}
+.fig-thumb .fig-act {
+  background: var(--surface);
+  position: absolute;
+  right: 7px;
+  top: 7px;
+}
+
+/* Narrow: the figure first, the signs below it, the sheets as a row. */
+@media (max-width: 860px) {
+  .figs {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 2.4fr) minmax(0, 1fr);
+  }
+  .fig-strip {
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    flex-direction: row;
+    order: -1;
+    overflow: auto hidden;
+    padding: 6px;
+  }
+  .fig-thumb {
+    flex: 0 0 52px;
+  }
+  .fig-thumb-name {
+    white-space: nowrap;
+  }
+  .fig-thumb-n {
+    display: none;
+  }
+  .fig-signs {
+    border: 0;
+    border-top: 1px solid var(--border);
+    order: 1;
+    overflow-y: auto;
+  }
+  .fig-list {
+    flex: none;
+    padding-bottom: 48px;
+  }
+  .fig-signs .pane-hdr,
+  .fig-more {
+    display: none;
+  }
+}
+@media (hover: none) {
+  .fig-act {
+    opacity: 1;
+  }
+}

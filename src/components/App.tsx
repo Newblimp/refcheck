@@ -11,6 +11,7 @@ import { reconcileRefList } from '../logic/reconcile.ts';
 import { listTermIndex, appliedListTerms } from '../logic/listTerms.ts';
 import { claimStats } from '../logic/claimStats.ts';
 import { compareSigns, disKey } from '../logic/constants.ts';
+import { FIG_DB } from '../logic/figures/db.ts';
 import { ctxMenuItems } from '../logic/ctxMenuItems.ts';
 import { useDebounced } from '../hooks/useDebounced.ts';
 import { usePersistentState, jsonCodec, setCodec, oneOf } from '../hooks/usePersistentState.ts';
@@ -23,6 +24,7 @@ import { CtxMenu } from './CtxMenu.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { RefPane } from './RefPane.tsx';
 import { LazyHelpDialog, preloadHelpDialog } from './LazyHelpDialog.tsx';
+import { LazyFigures, preloadFigures } from './LazyFigures.tsx';
 import { DropOverlay } from './DropOverlay.tsx';
 import { ImportBanner } from './ImportBanner.tsx';
 import { TopBar } from './TopBar.tsx';
@@ -33,9 +35,10 @@ import type { ErrorKindId, ErrorRecord, Focus } from '../logic/errorKinds.ts';
 import type { CtxAction, CtxActionData, CtxMenu as CtxMenuData } from '../logic/ctxMenuItems.ts';
 import type { BareTerm, ExtractResult, SignEntry, SignPosition } from '../logic/extract.ts';
 import type { ErrorEntry } from '../logic/errorSpans.ts';
-import type { Lang, Mode } from '../logic/constants.ts';
+import type { Lang } from '../logic/constants.ts';
 import type { FindHighlight } from '../logic/buildHtml.ts';
 import type { IOBuffers, IOReport } from '../hooks/useDocumentIO.ts';
+import type { View } from './TopBar.tsx';
 
 /** Which single pane a narrow screen is showing. */
 type MobilePane = 'ref' | 'editor' | 'signs';
@@ -74,6 +77,8 @@ const EMPTY_RESULT: ExtractResult = {
 // straight after typing keeps the text.
 const SAVE_MS = 400;
 
+const HIDDEN = { display: 'none' };
+
 // Storage failures used to be swallowed, so a user pasting an oversized patent
 // lost their work at the next refresh with no warning at all.
 const STORAGE_FULL: IOReport = { kind: 'error', messageKey: 'storageFull' };
@@ -89,6 +94,23 @@ export function App() {
     'description',
     oneOf(['description', 'claims'], 'description')
   );
+  // The figure editor is a third view beside the two modes rather than a mode:
+  // `mode` keeps naming the text it returns to (see View in TopBar.tsx).
+  const [view, setView] = usePersistentState(
+    'rsc_view',
+    'text',
+    oneOf(['text', 'figures'], 'text')
+  );
+  const inFigures = view === 'figures';
+  // How many sheets it holds, for the dot on its button — the figures themselves
+  // are in IndexedDB, which only the editor's own chunk opens.
+  const [figCount, setFigCount] = usePersistentState('rsc_figs', '');
+  // Files on their way to it, which may arrive before its chunk does.
+  const [figFiles, setFigFiles] = useState<File[] | null>(null);
+  // Mounted when first shown and kept from then on; a new key starts it afresh.
+  const [figKey, setFigKey] = useState(0);
+  const figOpened = useRef(false);
+  if (inFigures) figOpened.current = true;
   // The two text buffers are the only large values stored, so they are the only
   // ones that need a debounce (an undebounced write serialised the whole buffer
   // on every keystroke) and the only ones that can realistically hit the quota.
@@ -492,6 +514,15 @@ export function App() {
     },
     [setDescText, setClaimsText, setRefListText, setLang]
   );
+  const openFigures = useCallback(
+    (files: File[]) => {
+      setFigFiles(files);
+      setView('figures');
+    },
+    [setView]
+  );
+  const figuresTaken = useCallback(() => setFigFiles(null), []);
+  const countFigures = useCallback((n: number) => setFigCount(n ? String(n) : ''), [setFigCount]);
   const {
     imported,
     report,
@@ -504,7 +535,7 @@ export function App() {
     undoImport,
     canUndo,
     clear: clearDocIO,
-  } = useDocumentIO({ t, lang, buffers, apply: applyDoc });
+  } = useDocumentIO({ t, lang, buffers, apply: applyDoc, onFigures: openFigures });
 
   // Keyboard shortcuts. Every binding takes Ctrl/Cmd, because the editor holds
   // focus almost always and useHotkeys suppresses unmodified keys while typing
@@ -521,35 +552,45 @@ export function App() {
   // report e.key === '?', so one binding covers both — with the shift-less
   // spelling accepted too, since some layouts get there without it.
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const toggleMode = useCallback(
-    () => setMode((m) => (m === 'description' ? 'claims' : 'description')),
-    [setMode]
-  );
+  // Description → Claims → Figures, the last only once there are any: whoever
+  // never adds a drawing keeps a plain toggle.
+  const toggleMode = () => {
+    if (!inFigures && mode === 'claims' && figCount) return setView('figures');
+    setView('text');
+    setMode(mode === 'description' && !inFigures ? 'claims' : 'description');
+  };
   const openHelp = useCallback(() => setHelpOpen(true), []);
   useHotkeys({
-    'mod+ArrowDown': () => navigate(1),
-    'mod+ArrowUp': () => navigate(-1),
-    'mod+shift+ArrowDown': () => navigateTerm(1),
-    'mod+shift+ArrowUp': () => navigateTerm(-1),
-    // Ctrl+F searches the DRAFT; Ctrl+Shift+F filters the findings beside it.
-    'mod+f': openFind,
-    'mod+shift+f': () => searchRef.current?.focus(),
     'mod+m': toggleMode,
-    'mod+b': () => setPanes((p) => ({ ...p, left: !p.left })),
-    'mod+shift+b': () => setPanes((p) => ({ ...p, right: !p.right })),
     'mod+o': openPicker,
-    'mod+s': doExport,
     'mod+shift+?': openHelp,
     'mod+?': openHelp,
-    // Kept from before: harmless on a US layout, and muscle memory is cheap to
-    // honour. The help screen documents the arrows.
-    'mod+[': () => navigate(-1),
-    'mod+]': () => navigate(1),
     Escape: () => {
       setCtx(null);
       closeFind();
     },
   });
+  // These act on the text, so they rest while the figures cover it: the figure
+  // editor binds some of the same keys to its own search and export.
+  useHotkeys(
+    {
+      'mod+ArrowDown': () => navigate(1),
+      'mod+ArrowUp': () => navigate(-1),
+      'mod+shift+ArrowDown': () => navigateTerm(1),
+      'mod+shift+ArrowUp': () => navigateTerm(-1),
+      // Ctrl+F searches the DRAFT; Ctrl+Shift+F filters the findings beside it.
+      'mod+f': openFind,
+      'mod+shift+f': () => searchRef.current?.focus(),
+      'mod+b': () => setPanes((p) => ({ ...p, left: !p.left })),
+      'mod+shift+b': () => setPanes((p) => ({ ...p, right: !p.right })),
+      'mod+s': doExport,
+      // Kept from before: harmless on a US layout, and muscle memory is cheap to
+      // honour. The help screen documents the arrows.
+      'mod+[': () => navigate(-1),
+      'mod+]': () => navigate(1),
+    },
+    !inFigures
+  );
 
   const toggleDis = useCallback(
     (key: string) => {
@@ -641,14 +682,23 @@ export function App() {
     setClaimsText('');
     setRefListText('');
     clearDocIO();
+    // Deleted before the editor is remounted, whose first act is to read it.
+    try {
+      indexedDB.deleteDatabase(FIG_DB);
+    } catch {
+      // No IndexedDB (private mode): there is nothing stored to delete.
+    }
+    setFigCount('');
+    setFigKey((k) => k + 1);
   }
 
-  const switchMode = useCallback(
-    (m: Mode) => {
-      setMode(m);
+  const switchView = useCallback(
+    (v: View) => {
+      setView(v === 'figures' ? 'figures' : 'text');
+      if (v !== 'figures') setMode(v);
       setFocus(null);
     },
-    [setMode]
+    [setMode, setView]
   );
 
   // Watch both buffers at once, so switching modes never looks like new text.
@@ -666,12 +716,14 @@ export function App() {
         t={t}
         lang={lang}
         onLang={setLang}
-        mode={mode}
-        onMode={switchMode}
+        view={inFigures ? 'figures' : mode}
+        onView={switchView}
+        onFiguresHover={preloadFigures}
         theme={theme}
         onTheme={setTheme}
         hasDesc={!!descText}
         hasClaims={!!claimsText}
+        hasFigs={!!figCount}
         imported={imported}
         fileRef={fileRef}
         onPickFile={pickFile}
@@ -696,9 +748,30 @@ export function App() {
         onDismiss={() => setStorageFull(false)}
       />
 
+      {figOpened.current && (
+        <LazyFigures
+          key={figKey}
+          lang={lang}
+          active={inFigures}
+          desc={descResult}
+          descText={debDesc}
+          claims={claimsResult}
+          refList={debRefList}
+          incoming={figFiles}
+          onTaken={figuresTaken}
+          onChoose={openPicker}
+          onCount={countFigures}
+        />
+      )}
+
       {/* Mobile shows one pane at a time — three columns do not fit a phone,
           and stacking them buries the reference list under a long scroll. */}
-      <div className="pane-tabs" role="tablist" aria-label={t.paneTabsLbl}>
+      <div
+        className="pane-tabs"
+        role="tablist"
+        aria-label={t.paneTabsLbl}
+        style={inFigures ? HIDDEN : undefined}
+      >
         {(
           [
             ['ref', t.refPaneLbl],
@@ -720,6 +793,9 @@ export function App() {
 
       <main
         className={`main pane-${mobilePane}${panes.left ? '' : ' left-off'}${panes.right ? '' : ' right-off'}`}
+        // Hidden, not unmounted: the caret, the scroll position and the
+        // browser's own undo history are still there on the way back.
+        style={inFigures ? HIDDEN : undefined}
       >
         <aside className="ref-pane" aria-label={t.refPaneLbl}>
           <div className="pane-hdr">

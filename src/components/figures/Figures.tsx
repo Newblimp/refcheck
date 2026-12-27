@@ -1,0 +1,879 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import css from '../../figures.css?inline';
+import fontUrl from '../../assets/refsign-sans.ttf?url';
+import { FIG } from '../../figureText.ts';
+import { download } from '../../hooks/download.ts';
+import { useHotkeys } from '../../hooks/useHotkeys.ts';
+import { compareSigns } from '../../logic/constants.ts';
+import { bestSpot, connectParked, distribute, sizeOn } from '../../logic/figures/autoPlace.ts';
+import { checkFigures, nextInQueue, sheetQueue, textSigns } from '../../logic/figures/check.ts';
+import { signsByFigure } from '../../logic/figures/figureRefs.ts';
+import { MIN_DIGIT_MM, digitMm } from '../../logic/figures/geometry.ts';
+import {
+  addLabels,
+  findSheet,
+  isLoose,
+  patchLabels,
+  removeLabel,
+  removeSheet,
+  renumber,
+  setFigs,
+  toggleSkip,
+} from '../../logic/figures/model.ts';
+import { asSign, typeKey } from '../../logic/figures/typeSign.ts';
+import { localArial } from './arial.ts';
+import { inkMap, rasterFor } from './engine.ts';
+import { SheetStrip } from './SheetStrip.tsx';
+import { SignPalette } from './SignPalette.tsx';
+import { Stage } from './Stage.tsx';
+import { useFigures } from './useFigures.ts';
+import type { ComponentChildren } from 'preact';
+import type { FigStrings } from '../../figureText.ts';
+import type { Lang } from '../../logic/constants.ts';
+import type { ExtractResult } from '../../logic/extract.ts';
+import type { InkMap } from '../../logic/figures/autoPlace.ts';
+import type { Placement, SignName } from '../../logic/figures/check.ts';
+import type { Pt } from '../../logic/figures/geometry.ts';
+import type { FigDoc, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
+import type { Typed } from '../../logic/figures/typeSign.ts';
+import type { Armed, Proposal, Zoom } from './Stage.tsx';
+
+export interface FiguresProps {
+  lang: Lang;
+  /** On screen. The editor stays mounted behind the text so that nothing — undo,
+   *  zoom, the open file — is lost by going back to change a sentence. */
+  active: boolean;
+  desc: ExtractResult | null;
+  /** The text `desc` was extracted from. */
+  descText: string;
+  claims: ExtractResult | null;
+  refList: string;
+  /** Files dropped on or picked in the app, waiting to be taken in. */
+  incoming: File[] | null;
+  onTaken: () => void;
+  onChoose: () => void;
+  /** Number of sheets, for the dot on the mode button. */
+  onCount: (n: number) => void;
+}
+
+/** What the next click places, when the drafter has said so. `off` means they
+ *  pressed Escape; null means they have not said, and the queue decides. */
+type Pick = { sign: string } | { label: number } | 'off' | null;
+
+interface Notice {
+  kind: 'ok' | 'warn' | 'error';
+  /** Resolved while rendering, so it follows a change of language. */
+  text: (t: FigStrings) => { title: string; lines?: string[] };
+  action?: { label: (t: FigStrings) => string; run: () => void };
+}
+
+const LEADERS: { id: Leader; lbl: 'leadLine' | 'leadArrow' | 'leadNone'; icon: string }[] = [
+  { id: 'line', lbl: 'leadLine', icon: 'M3 17C11 6 13 18 21 7' },
+  { id: 'arrow', lbl: 'leadArrow', icon: 'M3 19C10 8 12 17 20 6M12.5 5.5 20 6l-.5 7.5' },
+  { id: 'none', lbl: 'leadNone', icon: 'M8 8l8 8M16 8l-8 8' },
+];
+const LEADER_KEYS: Record<string, Leader> = { l: 'line', a: 'arrow', n: 'none' };
+
+// ── THE FIGURE EDITOR ────────────────────────────────────────────────────────
+// Everything turns on one idea: there is always a NEXT SIGN, and a click puts it
+// where it belongs. The queue decides which one (the signs the description
+// mentions with this figure, in order), typing a number overrides it, and
+// autoPlace.ts decides where the number stands. So the ordinary case costs one
+// click per sign, and every departure from it — another sign, one again, one
+// more line, a different place — starts from there rather than from a dialog.
+export function Figures(props: FiguresProps) {
+  const { lang, active, onCount } = props;
+  const t = FIG[lang];
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const figs = useFigures(
+    useCallback(() => setNotice({ kind: 'error', text: (s) => ({ title: s.saveFailed }) }), [])
+  );
+  const { doc, edit, addFiles, addRead, sources, ready } = figs;
+
+  const [currentId, setCurrentId] = useState<number | null>(null);
+  const sheet = findSheet(doc, currentId) ?? doc.sheets[0] ?? null;
+  const index = sheet ? doc.sheets.indexOf(sheet) : -1;
+  const [zoom, setZoom] = useState<Zoom>('fit');
+  const zoomNow = useRef(1);
+  const [pick, setPick] = useState<Pick>(null);
+  /** The sign placed last: the queue carries on after it. */
+  const [last, setLast] = useState<string | null>(null);
+  const [sel, setSel] = useState<{ id: number; picked: boolean } | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [hot, setHot] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'reading' | 'exporting' | null>(null);
+  const typed = useRef<Typed | null>(null);
+  const typeRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (ready) onCount(doc.sheets.length);
+  }, [ready, doc.sheets.length, onCount]);
+
+  // ── The check ──
+  const text = useMemo(
+    () => textSigns(props.desc, props.claims, props.refList),
+    [props.desc, props.claims, props.refList]
+  );
+  const byFigure = useMemo(
+    () => (props.desc ? signsByFigure(props.descText, props.desc.signData) : new Map()),
+    [props.desc, props.descText]
+  );
+  const check = useMemo(() => checkFigures(text, doc), [text, doc]);
+  const queues = useMemo(
+    () =>
+      new Map(
+        doc.sheets.map((s) => [s.id, sheetQueue(text, check, byFigure, s, doc.skipped)] as const)
+      ),
+    [text, check, byFigure, doc]
+  );
+  const queue = (sheet && queues.get(sheet.id)) || { signs: [], described: false };
+  const openCounts = useMemo(
+    () => new Map([...queues].map(([id, q]) => [id, q.described ? q.signs.length : null])),
+    [queues]
+  );
+  const bad = useMemo(() => new Set(check.unknown.map((r) => r.sign)), [check]);
+  const names = useMemo(() => new Map(text.signs.map((s) => [s.sign, s.term])), [text]);
+  const isKnown = (sign: string) => text.source === 'none' || text.known.has(sign);
+
+  const sheetName = useCallback(
+    (id: number) => {
+      const i = doc.sheets.findIndex((s) => s.id === id);
+      const f = doc.sheets[i]?.figs.trim();
+      return f ? t.fig(f) : t.sheet(i + 1);
+    },
+    [doc.sheets, t]
+  );
+
+  // ── Which sign is next ──
+  const loose = useMemo(
+    () =>
+      (sheet?.labels ?? [])
+        .filter(isLoose)
+        .sort((a, b) => compareSigns(a.sign, b.sign) || a.id - b.id),
+    [sheet]
+  );
+  const armed = useMemo<Armed | null>(() => {
+    if (!sheet || pick === 'off') return null;
+    const arm = (sign: string, term = names.get(sign) ?? ''): Armed => ({
+      sign,
+      term,
+      label: loose.find((l) => l.sign === sign),
+      known: isKnown(sign),
+    });
+    if (pick && 'label' in pick) {
+      const label = sheet.labels.find((l) => l.id === pick.label);
+      if (label) return { ...arm(label.sign, label.term), label };
+    }
+    if (pick && 'sign' in pick) return arm(pick.sign);
+    // Signs already parked on the sheet come before ones that are not there yet.
+    const next = nextInQueue(loose.length ? loose : queue.signs, last);
+    return next && arm(next.sign, next.term);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheet, pick, loose, queue, last, names]);
+
+  const source = sheet ? sources.get(sheet.src) : undefined;
+  const [ink, setInk] = useState<{ id: number; map: InkMap } | null>(null);
+  useEffect(() => {
+    if (!sheet || !source || !active) return;
+    let alive = true;
+    inkMap(source, sheet)
+      .then((map) => alive && setInk({ id: sheet.id, map }))
+      .catch(() => {}); // placing works without it, only less cleverly
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheet?.id, source, active]);
+
+  const size = sheet ? sizeOn(sheet, doc.size) : doc.size;
+  const sheetInk = ink && ink.id === sheet?.id ? ink.map : null;
+
+  const propose = useCallback(
+    (at: Pt, bare: boolean): Proposal | null => {
+      if (!armed || !sheet) return null;
+      const leader = bare ? 'none' : doc.leader;
+      if (leader === 'none') return { at, tips: [], leader, swap: null };
+      const { label } = armed;
+      const s = {
+        sheet,
+        ink: sheetInk,
+        size,
+        labels: sheet.labels.filter((l) => l !== label),
+        arrow: leader === 'arrow',
+      };
+      if (!label) return { at: bestSpot(s, armed.sign, at), tips: [at], leader, swap: null };
+      // Moved by hand, it stays where it was put.
+      const c = label.auto
+        ? connectParked(s, label, at)
+        : { at: { x: label.x, y: label.y }, swap: null };
+      return { ...c, tips: [at], leader };
+    },
+    [armed, sheet, sheetInk, size, doc.leader]
+  );
+
+  // ── Editing ──
+  /** A sign has been dealt with: on to the next — or not, if Shift was held. */
+  const advance = (sign: string, id: number | null, keep: boolean) => {
+    typed.current = null;
+    setLast(sign);
+    setPick(keep ? { sign } : null);
+    setSel(id === null ? null : { id, picked: false });
+  };
+
+  const put = (label: Omit<Proposal, 'swap'>, swap: Proposal['swap'], keep: boolean) => {
+    if (!armed || !sheet) return;
+    const { sign, term } = armed;
+    const where = { ...label.at, tips: label.tips, leader: label.leader, auto: false };
+    const at = armed.label;
+    if (at) {
+      const patches = new Map<number, LabelPatch>([[at.id, where]]);
+      if (swap) patches.set(swap.id, swap.at);
+      edit((d) => patchLabels(d, sheet.id, patches));
+      advance(sign, at.id, keep);
+    } else {
+      const next = edit((d) => addLabels(d, sheet.id, [{ sign, term, ...where }]));
+      advance(sign, next.seq, keep);
+    }
+  };
+  const onPlace = (p: Proposal, keep: boolean) => put(p, p.swap, keep);
+  const drawnLeader: Leader = doc.leader === 'none' ? 'line' : doc.leader;
+  const onDraw = (tip: Pt, at: Pt, keep: boolean) =>
+    put({ at, tips: [...(armed?.label?.tips ?? []), tip], leader: drawnLeader }, null, keep);
+
+  const onPatch = (id: number, patch: LabelPatch) =>
+    sheet && edit((d) => patchLabels(d, sheet.id, new Map([[id, patch]])));
+  const onLink = (id: number, tip: Pt) => {
+    const l = sheet?.labels.find((x) => x.id === id);
+    if (!l) return;
+    const first = l.tips.length === 0 || l.leader === 'none';
+    onPatch(id, {
+      tips: l.leader === 'none' ? [tip] : [...l.tips, tip],
+      leader: first ? drawnLeader : l.leader,
+      auto: false,
+    });
+    advance(l.sign, id, false);
+  };
+  const onRemove = (id: number) => {
+    if (!sheet) return;
+    edit((d) => removeLabel(d, sheet.id, id));
+    setSel(null);
+    if (pick && pick !== 'off' && 'label' in pick) setPick(null);
+  };
+  const onRename = (id: number, sign: string) => onPatch(id, { sign, term: names.get(sign) ?? '' });
+  const onSelect = (id: number | null) => {
+    setSel(id === null ? null : { id, picked: true });
+    // Clicking a number that still wants its line is asking to connect it.
+    const l = loose.find((x) => x.id === id);
+    if (l) setPick({ label: l.id });
+  };
+  /** The number picked out by hand — not the one that was merely placed last. An
+   *  arrow for the device and lines for its parts is the usual mix, and choosing
+   *  the style of the next sign must not restyle the one before it. */
+  const picked = sel?.picked ? sheet?.labels.find((l) => l.id === sel.id) : undefined;
+  const setLeader = (leader: Leader) =>
+    edit((d) =>
+      picked && sheet
+        ? patchLabels(d, sheet.id, new Map([[picked.id, { leader }]]))
+        : { ...d, leader }
+    );
+  const setSize = (by: number) =>
+    edit((d) => ({ ...d, size: Math.min(40, Math.max(6, d.size + by)) }));
+
+  const onArm = useCallback((sign: string) => {
+    typed.current = null;
+    setPick({ sign });
+    setSel(null);
+  }, []);
+  const onSkip = useCallback((sign: string) => void edit((d) => toggleSkip(d, sign)), [edit]);
+  const onRenumber = useCallback(
+    (from: string, to: string) => void edit((d) => renumber(d, from, to, names.get(to) ?? '')),
+    [edit, names]
+  );
+
+  const openSheet = useCallback((id: number) => {
+    setCurrentId(id);
+    setSel(null);
+    setEditing(null);
+    setPick(null);
+    typed.current = null;
+  }, []);
+  const turn = (by: number) => {
+    const s = doc.sheets[index + by];
+    if (s) openSheet(s.id);
+  };
+  const onRemoveSheet = useCallback((id: number) => void edit((d) => removeSheet(d, id)), [edit]);
+  const onJump = useCallback(
+    (at: Placement) => {
+      openSheet(at.sheet);
+      if (at.label !== null) setSel({ id: at.label, picked: true });
+    },
+    [openSheet]
+  );
+
+  // ── Distributing ──
+  const park = (d: FigDoc, on: Sheet, signs: SignName[], map: InkMap | null): FigDoc => {
+    const s = { sheet: on, ink: map, size: sizeOn(on, d.size), labels: on.labels };
+    const spots = distribute(
+      s,
+      signs.map((x) => x.sign)
+    );
+    const leader: Leader = d.leader === 'none' ? 'line' : d.leader;
+    return addLabels(
+      d,
+      on.id,
+      spots.map((at, i) => ({
+        sign: signs[i]?.sign ?? '',
+        term: signs[i]?.term ?? '',
+        ...at,
+        tips: [],
+        leader,
+        auto: true,
+      }))
+    );
+  };
+  const startConnecting = () => {
+    setPick(null);
+    setLast(null);
+    setSel(null);
+  };
+  const onDistribute = () => {
+    if (!sheet) return;
+    edit((d) => park(d, sheet, queue.signs, sheetInk));
+    startConnecting();
+  };
+  const fillable = doc.sheets.filter((s) => openCounts.get(s.id));
+  const onDistributeAll = async () => {
+    const maps = await Promise.all(
+      fillable.map((s) => {
+        const src = sources.get(s.src);
+        return src ? inkMap(src, s).catch(() => null) : null;
+      })
+    );
+    edit((d) =>
+      fillable.reduce(
+        (acc, s, i) => park(acc, s, queues.get(s.id)?.signs ?? [], maps[i] ?? null),
+        d
+      )
+    );
+    startConnecting();
+  };
+
+  /** ↓/↑: the next or previous sign on offer. */
+  const step = (by: number) => {
+    // With nothing left to place, step through everything: a sign may well be
+    // wanted a second time.
+    const offered: { sign: string }[] = [...loose, ...queue.signs];
+    const list = offered.length ? offered : text.signs;
+    if (!list.length) return;
+    const at = armed ? list.findIndex((x) => x.sign === armed.sign) : -1;
+    const next =
+      list[at < 0 ? (by > 0 ? 0 : list.length - 1) : (at + by + list.length) % list.length];
+    typed.current = null;
+    if (next) setPick({ sign: next.sign });
+  };
+
+  // ── Files ──
+  const take = async (files: File[]) => {
+    setBusy('reading');
+    setNotice(null);
+    const { first, failed, prose } = await addFiles(files);
+    setBusy(null);
+    if (first !== null) openSheet(first);
+    if (failed.length)
+      setNotice({
+        kind: 'error',
+        text: (s) => ({ title: s.failed(failed), lines: [s.failedHint] }),
+      });
+    else if (prose.length)
+      setNotice({
+        kind: 'ok',
+        text: (s) => ({ title: s.proseLeft(prose.length) }),
+        action: {
+          label: (s) => s.proseAdd,
+          run: () => {
+            addRead(prose);
+            setNotice(null);
+          },
+        },
+      });
+  };
+  const takeRef = useRef(take);
+  takeRef.current = take;
+  const { incoming, onTaken } = props;
+  useEffect(() => {
+    if (!incoming) return;
+    onTaken();
+    void takeRef.current(incoming);
+  }, [incoming, onTaken]);
+  useEffect(() => {
+    if (!active) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = [...(e.clipboardData?.files ?? [])];
+      if (!files.length) return;
+      e.preventDefault();
+      void takeRef.current(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [active]);
+
+  const doExport = async () => {
+    if (!doc.sheets.length || busy) return;
+    setBusy('exporting');
+    // The first export makes the browser ask about local fonts. Say what for, as
+    // soon as it is clear that this is what we are waiting for.
+    const asking = setTimeout(
+      () => setNotice({ kind: 'ok', text: (s) => ({ title: s.askArial }) }),
+      500
+    );
+    try {
+      const [arial, { exportFigures }, font] = await Promise.all([
+        localArial().finally(() => clearTimeout(asking)),
+        loadExport(),
+        fetch(fontUrl).then((r) => r.arrayBuffer()),
+      ]);
+      const used = new Set(doc.sheets.filter((s) => !s.image).map((s) => s.src));
+      const pdfs = new Map<string, Uint8Array>();
+      for (const id of used) {
+        const src = sources.get(id);
+        if (src) pdfs.set(id, new Uint8Array(await src.blob.arrayBuffer()));
+      }
+      const out = await exportFigures({
+        doc,
+        pdfs,
+        arial,
+        font: new Uint8Array(font),
+        raster: (s) => {
+          const src = sources.get(s.src);
+          return src ? rasterFor(src, s) : Promise.reject(new Error('file is gone'));
+        },
+      });
+      // Named after the PDF the drawings came in; one image of several says
+      // nothing about the set.
+      const from = doc.sheets.find((s) => !s.image);
+      const base = from && sources.get(from.src)?.name.replace(/\.[^.]+$/, '');
+      const name = `${base || 'figures'}-signs.pdf`;
+      download(out.bytes, name, 'application/pdf');
+      const gaps = {
+        missing: check.missing.map((s) => s.sign),
+        unknown: check.unknown.map((s) => s.sign),
+        loose: check.loose,
+      };
+      setNotice({
+        kind: gaps.missing.length || gaps.unknown.length || gaps.loose ? 'warn' : 'ok',
+        text: (s) => ({
+          title: s.exported(name),
+          lines: [
+            ...s.exportGaps(gaps),
+            ...(out.rasterized.length ? [s.exportRaster(out.rasterized.map(sheetName))] : []),
+            ...(out.arial ? [] : [s.exportNoArial]),
+          ],
+        }),
+      });
+    } catch {
+      setNotice({ kind: 'error', text: (s) => ({ title: s.exportFailed }) });
+    }
+    setBusy(null);
+  };
+
+  // ── Keyboard ──
+  /** Undo or redo, landing where it happened: on the sheet that changed, with the
+   *  sign that lost its place (or its line) ready to be placed again. */
+  const travel = (move: () => FigDoc) => () => {
+    const after = move();
+    const changed = after.sheets.filter((s) => findSheet(doc, s.id) !== s);
+    const at = changed.length === 1 ? changed[0] : findSheet(after, sheet?.id ?? null);
+    const before = at && findSheet(doc, at.id);
+    if (at && before && at !== before) {
+      if (at.id !== sheet?.id) openSheet(at.id);
+      const again = before.labels.filter((l) => {
+        const now = at.labels.find((x) => x.id === l.id);
+        return !now || (isLoose(now) && !isLoose(l));
+      });
+      const only = again.length === 1 ? again[0] : undefined;
+      if (again.length) {
+        setPick(only ? { sign: only.sign } : null);
+        setLast(null);
+      }
+    }
+    setSel(null);
+    setEditing(null);
+  };
+  const onUndo = travel(figs.undo);
+  const onRedo = travel(figs.redo);
+  useHotkeys(
+    {
+      'mod+z': onUndo,
+      'mod+shift+z': onRedo,
+      'mod+y': onRedo,
+      'mod+s': () => void doExport(),
+      'mod+f': () => typeRef.current?.focus(),
+      'mod+0': () => setZoom('fit'),
+    },
+    active
+  );
+  const onKey = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || !sheet) return;
+    const el = e.target instanceof Element ? e.target : null;
+    if (el?.closest('input,textarea,select,[role=dialog]')) return;
+    const nudge = (x: number, y: number) => {
+      const l = sheet.labels.find((q) => q.id === sel?.id);
+      if (l) onPatch(l.id, { x: l.x + x * 2, y: l.y + y * 2, auto: false });
+    };
+    const act = (): boolean => {
+      switch (e.key) {
+        case 'ArrowDown':
+          return (e.shiftKey ? nudge(0, 1) : step(1), true);
+        case 'ArrowUp':
+          return (e.shiftKey ? nudge(0, -1) : step(-1), true);
+        case 'ArrowRight':
+          return (e.shiftKey ? nudge(1, 0) : turn(1), true);
+        case 'ArrowLeft':
+          return (e.shiftKey ? nudge(-1, 0) : turn(-1), true);
+        case 'PageDown':
+          return (turn(1), true);
+        case 'PageUp':
+          return (turn(-1), true);
+        case 'Escape':
+          typed.current = null;
+          setPick('off');
+          setSel(null);
+          return true;
+        case 'Enter':
+          if (el?.closest('button,[role=button]') || !sel) return false;
+          return (setEditing(sel.id), true);
+        case 'Backspace': {
+          // While a number is being typed this corrects it, as anywhere else.
+          const rest = typed.current?.text.slice(0, -1);
+          if (rest) {
+            typed.current = { text: rest, at: e.timeStamp };
+            return (setPick({ sign: rest }), true);
+          }
+          if (sel) onRemove(sel.id);
+          return true;
+        }
+        case 'Delete':
+          return (sel && onRemove(sel.id), true);
+      }
+      const next = typeKey(typed.current, e.key, e.timeStamp);
+      if (next) {
+        typed.current = next;
+        const sign = asSign(next.text);
+        if (sign) {
+          setPick({ sign });
+          setSel(null);
+        }
+        return true;
+      }
+      const leader = LEADER_KEYS[e.key];
+      return leader ? (setLeader(leader), true) : false;
+    };
+    if (act()) e.preventDefault();
+  };
+  const keyRef = useRef(onKey);
+  keyRef.current = onKey;
+  useEffect(() => {
+    if (!active) return;
+    const handler = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [active]);
+
+  // ── Drawing ──
+  const msg = notice?.text(t);
+  const banner = notice && msg && (
+    <div
+      className={`imp-banner imp-${notice.kind}`}
+      role={notice.kind === 'error' ? 'alert' : 'status'}
+    >
+      <span className="imp-main">
+        <strong>{msg.title}</strong>
+      </span>
+      {!!msg.lines?.length && (
+        <span className={notice.kind === 'warn' ? 'imp-warnings' : ''}>
+          {msg.lines.map((l) => (
+            <span key={l}>
+              {notice.kind === 'warn' && '⚠ '}
+              {l}
+            </span>
+          ))}
+        </span>
+      )}
+      <span className="imp-actions">
+        {notice.action && (
+          <button className="restore-btn" onClick={notice.action.run}>
+            {notice.action.label(t)}
+          </button>
+        )}
+        <button className="imp-x" onClick={() => setNotice(null)} aria-label="×">
+          ×
+        </button>
+      </span>
+    </div>
+  );
+
+  const shell = (children: ComponentChildren) => (
+    <div className="figs-root" style={active ? undefined : { display: 'none' }}>
+      <style>{css}</style>
+      {banner}
+      {children}
+    </div>
+  );
+
+  if (!sheet)
+    return shell(
+      <main className="figs-empty">
+        <h2>{t.emptyTitle}</h2>
+        <p>{busy ? t.loading : t.emptyBody}</p>
+        <button className="fig-main-btn" onClick={props.onChoose} disabled={!!busy}>
+          {t.choose}
+        </button>
+        <ol>
+          {t.emptySteps.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+        </ol>
+      </main>
+    );
+
+  const mm = digitMm(doc.size);
+  const nextSheet = doc.sheets[index + 1];
+  const nextSource = nextSheet && sources.get(nextSheet.src);
+  const styleNow = picked?.leader ?? doc.leader;
+
+  return shell(
+    <main className="figs">
+      <SignPalette
+        t={t}
+        source={text.source}
+        check={check}
+        queue={queue}
+        here={sheetName(sheet.id)}
+        sheetName={sheetName}
+        armed={armed?.sign ?? null}
+        onArm={onArm}
+        onHot={setHot}
+        onSkip={onSkip}
+        onRenumber={onRenumber}
+        onJump={onJump}
+        onDistribute={onDistribute}
+        allCount={fillable.length}
+        onDistributeAll={onDistributeAll}
+        inputRef={typeRef}
+      />
+      <div className="fig-mid">
+        <div className="fig-tools">
+          <label className="fig-name" title={t.figsHint}>
+            {t.figsLbl}
+            <FigsInput
+              key={sheet.id}
+              value={sheet.figs}
+              hint={t.figsHint}
+              onChange={(v) => edit((d) => setFigs(d, sheet.id, v))}
+            />
+          </label>
+          <div className="theme-toggle" role="group" aria-label={t.leaderLbl}>
+            {LEADERS.map(({ id, lbl, icon }) => (
+              <button
+                key={id}
+                className={styleNow === id ? 'active' : ''}
+                aria-pressed={styleNow === id}
+                title={t[lbl]}
+                aria-label={t[lbl]}
+                onClick={() => setLeader(id)}
+              >
+                <Glyph d={icon} />
+              </button>
+            ))}
+          </div>
+          <div className="fig-group" role="group" aria-label={t.sizeLbl}>
+            <button onClick={() => setSize(-1)} title={t.smaller} aria-label={t.smaller}>
+              A−
+            </button>
+            <span
+              className={mm < MIN_DIGIT_MM ? 'fig-small' : ''}
+              title={mm < MIN_DIGIT_MM ? t.tooSmall : t.sizeLbl}
+            >
+              {mm < MIN_DIGIT_MM && '⚠ '}
+              {mm.toLocaleString(lang, { maximumFractionDigits: 1 })} mm
+            </span>
+            <button onClick={() => setSize(1)} title={t.larger} aria-label={t.larger}>
+              A+
+            </button>
+          </div>
+          <div className="fig-group">
+            <button onClick={onUndo} disabled={!figs.canUndo} title={t.undo} aria-label={t.undo}>
+              <Glyph d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+            </button>
+            <button onClick={onRedo} disabled={!figs.canRedo} title={t.redo} aria-label={t.redo}>
+              <Glyph d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" />
+            </button>
+          </div>
+          <div className="fig-group">
+            <button
+              onClick={() => setZoom(zoomNow.current / 1.25)}
+              title={t.zoomOut}
+              aria-label={t.zoomOut}
+            >
+              −
+            </button>
+            <button onClick={() => setZoom('fit')} title={t.zoomFit} aria-pressed={zoom === 'fit'}>
+              ⤢
+            </button>
+            <button
+              onClick={() => setZoom(zoomNow.current * 1.25)}
+              title={t.zoomIn}
+              aria-label={t.zoomIn}
+            >
+              +
+            </button>
+          </div>
+          <div className="spacer" />
+          {busy === 'reading' && <span className="fig-note">{t.loading}</span>}
+          <button
+            className="fig-main-btn"
+            onClick={() => void doExport()}
+            onMouseEnter={warmExport}
+            onFocus={warmExport}
+            disabled={!!busy}
+            title={t.exportHint}
+          >
+            {busy === 'exporting' ? t.exporting : t.export}
+          </button>
+        </div>
+        <Stage
+          t={t}
+          sheet={sheet}
+          source={source}
+          next={nextSheet && nextSource ? { sheet: nextSheet, source: nextSource } : null}
+          size={size}
+          zoom={zoom}
+          onZoom={setZoom}
+          zoomNow={zoomNow}
+          armed={armed}
+          propose={propose}
+          onPlace={onPlace}
+          onDraw={onDraw}
+          onLink={onLink}
+          onPatch={onPatch}
+          onRemove={onRemove}
+          selected={sel?.id ?? null}
+          picked={!!sel?.picked}
+          onSelect={onSelect}
+          editing={editing}
+          onEdit={setEditing}
+          onRename={onRename}
+          onDropSign={(sign, at) => {
+            const next = edit((d) =>
+              addLabels(d, sheet.id, [
+                {
+                  sign,
+                  term: names.get(sign) ?? '',
+                  ...at,
+                  tips: [],
+                  leader: d.leader,
+                  auto: false,
+                },
+              ])
+            );
+            // It lies where it was dropped; the next click gives it its line.
+            setPick(doc.leader === 'none' ? null : { label: next.seq });
+            setSel({ id: next.seq, picked: false });
+          }}
+          hot={hot}
+          bad={bad}
+        />
+        <div className="fig-hint" role="status">
+          {armed ? (
+            <>
+              <span>
+                <b>{armed.sign}</b> {armed.term}
+                {!armed.known && <em> ⚠ {t.notInText}</em>}
+              </span>
+              <span>
+                {doc.leader === 'none' ? t.hintBare : armed.label ? t.hintConnect : t.hintPlace}
+              </span>
+              <span className="fig-more">{t.hintMore}</span>
+            </>
+          ) : (
+            <>
+              {queue.described && !queue.signs.length && pick !== 'off' && (
+                <span className="fig-done">✓ {t.hintDone(sheetName(sheet.id))}</span>
+              )}
+              {nextSheet && pick !== 'off' && (
+                <button className="restore-btn" onClick={() => turn(1)}>
+                  {t.hintNext} →
+                </button>
+              )}
+              <span className="fig-more">{t.hintIdle}</span>
+            </>
+          )}
+        </div>
+      </div>
+      <SheetStrip
+        t={t}
+        sheets={doc.sheets}
+        sources={sources}
+        current={sheet.id}
+        sheetName={sheetName}
+        open={openCounts}
+        onOpen={openSheet}
+        onRemove={onRemoveSheet}
+        onAdd={props.onChoose}
+      />
+    </main>
+  );
+}
+
+/** pdf-lib, fetched when the pointer nears the button. A failure is not kept, so
+ *  the next click tries again. */
+let exporter: Promise<typeof import('../../logic/figures/exportPdf.ts')> | null = null;
+const loadExport = () =>
+  (exporter ??= import('../../logic/figures/exportPdf.ts').catch((e) => {
+    exporter = null;
+    throw e;
+  }));
+/** Ahead of time and unasked, so a failure here is nobody's concern yet. */
+const warmExport = () => void loadExport().catch(() => {});
+
+const Glyph = ({ d }: { d: string }) => (
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d={d} />
+  </svg>
+);
+
+/** The sheet's figure numbers. Kept locally until the field is left, so typing
+ *  "12" does not first switch to the signs of Fig. 1 — nor cost two undo steps. */
+function FigsInput({
+  value,
+  hint,
+  onChange,
+}: {
+  value: string;
+  hint: string;
+  onChange: (v: string) => void;
+}) {
+  const [own, setOwn] = useState(value);
+  useEffect(() => setOwn(value), [value]);
+  return (
+    <input
+      value={own}
+      aria-label={hint}
+      size={Math.max(3, own.length)}
+      onInput={(e) => setOwn(e.currentTarget.value)}
+      onBlur={() => own.trim() !== value && onChange(own.trim())}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+      }}
+    />
+  );
+}
