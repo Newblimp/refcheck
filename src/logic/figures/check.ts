@@ -2,6 +2,7 @@ import { compareSigns } from '../constants.ts';
 import { buildRefList } from '../reflist.ts';
 import { parseRefList } from '../refListParse.ts';
 import { signsForSheet } from './figureRefs.ts';
+import { stepSigns } from './flow.ts';
 import { isLoose } from './model.ts';
 import type { ExtractResult } from '../extract.ts';
 import type { FigDoc, Sheet } from './model.ts';
@@ -64,7 +65,8 @@ export function textSigns(
 
 export interface Placement {
   sheet: number;
-  /** The first label carrying it there; null when only printed in the drawing. */
+  /** The first label carrying it there, or step of a flowchart; null when only
+   *  printed in the drawing. */
   label: number | null;
   count: number;
 }
@@ -101,8 +103,15 @@ export function checkFigures(text: TextSigns, doc: FigDoc): FigureCheck {
   let loose = 0;
   for (const sheet of doc.sheets) {
     const here = new Map<string, Placement>();
-    for (const l of sheet.labels) {
-      if (isLoose(l)) loose++;
+    loose += sheet.labels.filter(isLoose).length;
+    const marks = [
+      ...sheet.labels,
+      ...(sheet.flow?.charts ?? []).flatMap((steps) => {
+        const signs = stepSigns(steps);
+        return steps.map((s, i) => ({ id: s.id, sign: signs[i] ?? '', term: '' }));
+      }),
+    ];
+    for (const l of marks) {
       if (l.term && !terms.has(l.sign)) terms.set(l.sign, l.term);
       const p = here.get(l.sign);
       if (p) p.count++;
@@ -176,6 +185,8 @@ export function sheetQueue(
   sheet: Sheet,
   skipped: string[]
 ): Queue {
+  // What a flowchart shows are its steps; nothing is placed on it.
+  if (sheet.flow) return { signs: [], described: false };
   const described = signsForSheet(byFigure, sheet.figs);
   const relevant = text.signs.filter((s) => described.has(s.sign));
   if (!relevant.length) return { signs: check.missing, described: false };

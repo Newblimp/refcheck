@@ -1,4 +1,5 @@
 import { CAP, leaderLine, lineWidth, textWidth } from './geometry.ts';
+import type { FlowLayout, Word } from './flow.ts';
 import type { Pt } from './geometry.ts';
 import type { FigLabel } from './model.ts';
 
@@ -56,6 +57,27 @@ export function overlayOps(
     const y = l.y + (size * CAP) / 2;
     out.push(`1 0 0 -1 ${n(x)} ${n(y)} Tm ${pdfString(l.sign)} Tj`);
   }
+  out.push('ET', 'Q');
+  return out.join('\n');
+}
+
+/** The boxes, joins, numerals and captions of the flowcharts on a sheet. */
+export function flowOps(l: FlowLayout, matrix: number[], font: string): string {
+  const out = [
+    'q',
+    `${invert(matrix).map(n).join(' ')} cm`,
+    '0 g 0 G',
+    `${n(lineWidth(l.size))} w`,
+  ];
+  for (const { box: b } of l.boxes)
+    out.push(`${n(b.x0)} ${n(b.y0)} ${n(b.x1 - b.x0)} ${n(b.y1 - b.y0)} re S`);
+  // Stroked in one go, so that a stretch two of them share is not drawn twice as dark.
+  for (const path of l.links) out.push(path.map((p, i) => `${at(p)} ${i ? 'l' : 'm'}`).join(' '));
+  if (l.links.length) out.push('S');
+  for (const [p, a, b] of l.heads) out.push(`${at(p)} m ${at(a)} l ${at(b)} l h f`);
+  const word = (w: Word) => `1 0 0 -1 ${at(w)} Tm ${pdfString(w.text)} Tj`;
+  out.push('BT', `/${font} ${n(l.size)} Tf`, ...l.boxes.map((b) => word(b.sign)));
+  for (const c of l.captions) out.push(`/${font} ${n(c.size)} Tf`, word(c));
   out.push('ET', 'Q');
   return out.join('\n');
 }

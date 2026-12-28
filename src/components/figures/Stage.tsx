@@ -3,7 +3,9 @@ import type { JSX } from 'preact';
 import { inBox, labelBox } from '../../logic/figures/geometry.ts';
 import { asSign } from '../../logic/figures/typeSign.ts';
 import { renderSheet } from './engine.ts';
+import { FlowView } from './FlowView.tsx';
 import { LabelView } from './LabelView.tsx';
+import type { FlowLayout } from '../../logic/figures/flow.ts';
 import type { Pt } from '../../logic/figures/geometry.ts';
 import type { FigLabel, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
 import type { FigStrings } from '../../figureText.ts';
@@ -35,6 +37,11 @@ export interface StageProps {
   t: FigStrings;
   sheet: Sheet;
   source: FigSource | undefined;
+  /** What to draw when the sheet is a flowchart, the step being written, and what a
+   *  click on a box does. */
+  flow: FlowLayout | null;
+  activeStep: number | null;
+  onStep: (id: number) => void;
   /** The next sheet, rendered ahead so that turning to it is instant. */
   next: { sheet: Sheet; source: FigSource } | null;
   size: number;
@@ -73,7 +80,7 @@ type Gesture =
   | { k: 'label'; id: number; dx: number; dy: number }
   | { k: 'tip'; id: number; i: number }
   | { k: 'link'; id: number }
-  | { k: 'pan'; left: number; top: number };
+  | { k: 'pan'; left: number; top: number; step: number };
 
 /** Pixels the pointer may tremble before a click becomes a drag. */
 const SLOP = 4;
@@ -144,7 +151,13 @@ export function Stage(props: StageProps) {
   const scale = Math.ceil(z * dpr * 8) / 8;
   useEffect(() => {
     const host = bitmap.current;
-    if (!host || !source) return;
+    if (!host) return;
+    if (!source) {
+      // A flowchart: nothing of the sheet before it may show through.
+      host.replaceChildren();
+      setBusy(false);
+      return;
+    }
     const key = `${source.id}#${sheet.page}@`;
     const hit = drawn.get(key + scale);
     // Until the sharp one is there, any drawing of this sheet will do.
@@ -297,6 +310,7 @@ export function Stage(props: StageProps) {
       k: 'pan',
       left: scroller.current?.scrollLeft ?? 0,
       top: scroller.current?.scrollTop ?? 0,
+      step: Number(el.closest('[data-step]')?.getAttribute('data-step') ?? 0),
     });
     let g: Gesture;
     if (e.button === 1) g = pan();
@@ -372,7 +386,8 @@ export function Stage(props: StageProps) {
           if (plan) props.onPlace(plan, e.shiftKey);
         }
       } else if (g.k === 'pan') {
-        if (e.button === 0) props.onSelect(null);
+        if (e.button === 0 && g.step) props.onStep(g.step);
+        else if (e.button === 0) props.onSelect(null);
       } else {
         const twice =
           lastClick.current.id === g.id && e.timeStamp - lastClick.current.at < DOUBLE_MS;
@@ -456,6 +471,7 @@ export function Stage(props: StageProps) {
             props.onDropSign(sign, toPage(e));
           }}
         >
+          {props.flow && <FlowView layout={props.flow} active={props.activeStep} />}
           {shown.map((l) =>
             // The parked label a click would connect is drawn as the preview.
             ghost && armed?.label?.id === l.id ? null : (

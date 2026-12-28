@@ -1,5 +1,8 @@
 import { settle } from './captions.ts';
 import { figNumbers } from './figureRefs.ts';
+import { chartFigs, nextSign, signAfter, stepSigns, withSigns } from './flow.ts';
+import { A4 } from './imageSheet.ts';
+import type { Flow, Step } from './flow.ts';
 import type { Box, Pt } from './geometry.ts';
 import type { SheetReading } from './readSheet.ts';
 
@@ -31,7 +34,7 @@ export interface FigLabel {
 
 export interface Sheet {
   id: number;
-  /** Id of the uploaded file this sheet comes from. */
+  /** Id of the uploaded file this sheet comes from; empty for a flowchart. */
   src: string;
   /** Zero-based page within that file. */
   page: number;
@@ -55,6 +58,8 @@ export interface Sheet {
   /** Signs already printed in the drawing. */
   printed: string[];
   labels: FigLabel[];
+  /** The steps of one method or two: this sheet is drawn from them (flow.ts). */
+  flow?: Flow;
 }
 
 export interface FigDoc {
@@ -96,7 +101,8 @@ export type LabelPatch = Partial<Omit<FigLabel, 'id'>>;
 /**
  * Number the sheets nobody knows the number of by their neighbours: that is how
  * drawings are filed. A number that stands on another sheet is not given twice;
- * the sheet goes without rather than claim it.
+ * the sheet goes without rather than claim it. Not so a flowchart: its caption is
+ * ours to write, so it takes the next number nobody has, and one for each chart.
  */
 function count(sheets: Sheet[]): Sheet[] {
   const leading = (s: Sheet) => figNumbers(s.figs).map((n) => parseInt(n, 10));
@@ -107,8 +113,11 @@ function count(sheets: Sheet[]): Sheet[] {
       last = Math.max(last, ...leading(s));
       return s;
     }
-    const free = !taken.has(last + 1);
-    const figs = free ? String(++last) : '';
+    const next = () => {
+      if (!taken.has(last + 1)) return ++last;
+      return s.flow ? (last = Math.max(last, ...taken) + 1) : '';
+    };
+    const figs = Array.from({ length: s.flow?.charts.length ?? 1 }, next).join(', ');
     return figs === s.figs ? s : { ...s, figs };
   });
 }
@@ -121,8 +130,100 @@ export function addSheets(doc: FigDoc, sheets: NewSheet[]): FigDoc {
     id: ++seq,
     labels: [],
   }));
-  return { ...doc, sheets: count([...doc.sheets, ...made]), seq };
+  // A flowchart made before there was any drawing follows the drawings, as its
+  // number does — unless it was given one.
+  const first = doc.sheets.every((s) => s.flow && s.from === 'count');
+  const all = first ? [...made, ...doc.sheets] : [...doc.sheets, ...made];
+  return { ...doc, sheets: count(all), seq };
 }
+
+/** How many steps a flowchart starts with when the text does not say. */
+const STEPS = 3;
+
+/** The steps with these numerals, or, without any, a few that carry on from the other
+ *  flowcharts. */
+function newChart(doc: FigDoc, signs: string[], id: number): Step[] {
+  const all = doc.sheets.flatMap((s) => s.flow?.charts ?? []);
+  const numerals = signs.length ? signs : [signAfter(all)];
+  while (!signs.length && numerals.length < STEPS)
+    numerals.push(nextSign(numerals[numerals.length - 1] ?? ''));
+  return withSigns(
+    numerals.map((_, i) => ({ id: id + i })),
+    numerals
+  );
+}
+
+/** A new last sheet with a flowchart of the steps with these numerals. */
+export function addFlow(doc: FigDoc, signs: string[]): FigDoc {
+  const { w, h } = A4;
+  const id = doc.seq + 1;
+  const steps = newChart(doc, signs, id + 1);
+  const others = doc.sheets.flatMap((s) => s.flow ?? []);
+  const sheet: Sheet = {
+    id,
+    src: '',
+    page: 0,
+    w,
+    h,
+    matrix: [1, 0, 0, -1, 0, h],
+    image: null,
+    figs: '',
+    from: 'count',
+    printed: [],
+    labels: [],
+    flow: { arrows: others[others.length - 1]?.arrows ?? true, charts: [steps] },
+  };
+  return { ...doc, sheets: count([...doc.sheets, sheet]), seq: id + steps.length };
+}
+
+/** Change the flowcharts on a sheet and with them its figure numbers. */
+function withCharts(
+  doc: FigDoc,
+  sheet: number,
+  change: (charts: Step[][]) => Step[][],
+  figs: (s: Sheet) => string
+): FigDoc {
+  const { sheets, ...rest } = onSheet(doc, sheet, (s) =>
+    s.flow ? { ...s, figs: figs(s), flow: { ...s.flow, charts: change(s.flow.charts) } } : s
+  );
+  return { ...rest, sheets: count(sheets) };
+}
+
+/** Numbers other sheets have for certain. */
+const takenBut = (doc: FigDoc, sheet: number) =>
+  new Set(
+    doc.sheets
+      .filter((s) => s.id !== sheet && s.from !== 'count')
+      .flatMap((s) => figNumbers(s.figs))
+  );
+
+/** What a sheet of `n` flowcharts is to say as its figure numbers: one for each. */
+const figsFor = (doc: FigDoc, sheet: number, figs: string, n: number) =>
+  chartFigs(figs, n, takenBut(doc, sheet)).filter(Boolean).join(', ');
+
+/** A further flowchart on a sheet that has one, with the figure number after it. */
+export function addChart(doc: FigDoc, sheet: number, signs: string[]): FigDoc {
+  const steps = newChart(doc, signs, doc.seq + 1);
+  const next = withCharts(
+    doc,
+    sheet,
+    (charts) => [...charts, steps],
+    (s) => figsFor(doc, sheet, s.figs, (s.flow?.charts.length ?? 0) + 1)
+  );
+  return { ...next, seq: doc.seq + steps.length };
+}
+
+/** Take one of the flowcharts off a sheet; the other keeps the number it was given. */
+export const removeChart = (doc: FigDoc, sheet: number, chart: number): FigDoc =>
+  withCharts(
+    doc,
+    sheet,
+    (charts) => charts.filter((_, i) => i !== chart),
+    (s) =>
+      chartFigs(s.figs, s.flow?.charts.length ?? 0)
+        .filter((_, i) => i !== chart)
+        .join(', ')
+  );
 
 export const removeSheet = (doc: FigDoc, id: number): FigDoc => ({
   ...doc,
@@ -137,7 +238,7 @@ const onSheet = (doc: FigDoc, id: number, fn: (s: Sheet) => Sheet): FigDoc => ({
 export function setFigs(doc: FigDoc, id: number, figs: string): FigDoc {
   const { sheets, ...rest } = onSheet(doc, id, ({ read: _, ...s }) => ({
     ...s,
-    figs,
+    figs: figsFor(doc, id, figs, s.flow?.charts.length ?? 1),
     from: 'drafter',
   }));
   return { ...rest, sheets: count(sheets) };
@@ -159,17 +260,45 @@ export const patchLabels = (doc: FigDoc, sheet: number, patches: Map<number, Lab
     }),
   }));
 
+/** Change the steps of one flowchart of a sheet; `newId` numbers the ones put in. */
+export function editSteps(
+  doc: FigDoc,
+  sheet: number,
+  chart: number,
+  change: (steps: Step[], newId: () => number) => Step[]
+): FigDoc {
+  let seq = doc.seq;
+  const edited = (steps: Step[], i: number) => (i === chart ? change(steps, () => ++seq) : steps);
+  const next = onSheet(doc, sheet, (s) =>
+    s.flow ? { ...s, flow: { ...s.flow, charts: s.flow.charts.map(edited) } } : s
+  );
+  return { ...next, seq };
+}
+
+export const setArrows = (doc: FigDoc, sheet: number, arrows: boolean): FigDoc =>
+  onSheet(doc, sheet, (s) => (s.flow ? { ...s, flow: { ...s.flow, arrows } } : s));
+
 export const removeLabel = (doc: FigDoc, sheet: number, id: number): FigDoc =>
   onSheet(doc, sheet, (s) => ({ ...s, labels: s.labels.filter((l) => l.id !== id) }));
 
-/** Give every label carrying `from` the sign `to`, on every sheet. */
+/** Give every label and every step carrying `from` the sign `to`, on every sheet. */
 export const renumber = (doc: FigDoc, from: string, to: string, term: string): FigDoc => ({
   ...doc,
-  sheets: doc.sheets.map((s) =>
-    s.labels.some((l) => l.sign === from)
+  sheets: doc.sheets.map((s) => {
+    if (s.flow?.charts.some((c) => stepSigns(c).includes(from))) {
+      // The other steps keep the numerals they have.
+      const charts = s.flow.charts.map((c) =>
+        withSigns(
+          c,
+          stepSigns(c).map((x) => (x === from ? to : x))
+        )
+      );
+      s = { ...s, flow: { ...s.flow, charts } };
+    }
+    return s.labels.some((l) => l.sign === from)
       ? { ...s, labels: s.labels.map((l) => (l.sign === from ? { ...l, sign: to, term } : l)) }
-      : s
-  ),
+      : s;
+  }),
 });
 
 export const toggleSkip = (doc: FigDoc, sign: string): FigDoc => ({
@@ -239,6 +368,7 @@ export function amend(h: History, change: (sheets: Sheet[]) => Sheet[]): History
     const twin = known.find(
       (k) =>
         k.labels === s.labels &&
+        k.flow === s.flow &&
         k.figs === s.figs &&
         k.from === s.from &&
         k.unread === s.unread &&

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { checkFigures, nextInQueue, sheetQueue, textSigns } from './check.ts';
 import { signsByFigure } from './figureRefs.ts';
-import { addLabels, toggleSkip } from './model.ts';
+import { addChart, addFlow, addLabels, toggleSkip } from './model.ts';
 import { docOf, labelOf } from './fixture.ts';
 import { extractData } from '../extract.ts';
 
@@ -100,6 +100,36 @@ describe('checkFigures', () => {
       labelOf({ tips: [{ x: 0, y: 0 }] }),
     ]);
     expect(checkFigures(text, doc).loose).toBe(1);
+  });
+});
+
+describe('a flowchart', () => {
+  const METHOD = 'Fig. 1 shows a method comprising heating I a wire 10 and cooling II the wire 10.';
+  const t = textSigns(desc(METHOD), null, '');
+
+  it('counts for the signs in its boxes, known and unknown', () => {
+    const doc = addFlow(docOf({}), ['I', 'II', 'III']);
+    const c = checkFigures(t, doc);
+    expect(signs(c.missing)).toEqual(['10']);
+    expect(signs(c.placed)).toEqual(['I', 'II']);
+    expect(signs(c.unknown)).toEqual(['III']);
+    expect(c.loose).toBe(0);
+  });
+
+  it('counts with the other one on its sheet', () => {
+    const doc = addFlow(docOf({}), ['I']);
+    const both = addChart(doc, doc.sheets[1].id, ['I', 'II']);
+    const c = checkFigures(t, both);
+    expect(c.placed).toMatchObject([
+      { sign: 'I', on: [{ sheet: 2, count: 2 }] },
+      { sign: 'II', on: [{ sheet: 2, count: 1 }] },
+    ]);
+  });
+
+  it('asks for nothing to be placed on it', () => {
+    const doc = addFlow(docOf(), ['I']);
+    const byFig = signsByFigure(METHOD, desc(METHOD).signData);
+    expect(sheetQueue(t, checkFigures(t, doc), byFig, doc.sheets[0], []).signs).toEqual([]);
   });
 });
 

@@ -4,9 +4,10 @@ import { PDFDocument, degrees } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { exportFigures } from './exportPdf.ts';
 import { layOutImage } from './imageSheet.ts';
-import { invert, overlayOps, pdfString } from './overlay.ts';
+import { flowOps, invert, overlayOps, pdfString } from './overlay.ts';
+import { layoutFlow } from './flow.ts';
 import { CAP, textWidth } from './geometry.ts';
-import { addLabels } from './model.ts';
+import { addChart, addFlow, addLabels, setArrows } from './model.ts';
 import { docOf, labelOf } from './fixture.ts';
 import type { Raster } from './exportPdf.ts';
 import type { FigDoc } from './model.ts';
@@ -165,6 +166,63 @@ describe('exportFigures', () => {
     });
     expect(out.rasterized).toEqual([1]);
     expect((await open(out.bytes)).numPages).toBe(1);
+  });
+});
+
+describe('exportFigures: a flowchart', () => {
+  it('is a page of its own behind the drawings, with its numerals and its figure number', async () => {
+    const bytes = await source([{}]);
+    const doc = addFlow(await sheetsOf(bytes), ['I', 'II', 'III']);
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([['a', bytes]]),
+      arial: null,
+      font,
+      raster: noRaster,
+    });
+    expect(out.rasterized).toEqual([]);
+    const pdf = await open(out.bytes);
+    expect(pdf.numPages).toBe(2);
+    expect((await pdf.getPage(2)).view[3]).toBeCloseTo(841.89, 1);
+    const text = await textOf(out.bytes, 1);
+    // The numerals alone, and nothing else but the caption below them.
+    expect(text.map((x) => x.str)).toEqual(['I', 'II', 'III', 'Fig. 2']);
+    const flow = doc.sheets[1].flow!;
+    const l = layoutFlow({ ...doc.sheets[1], flow }, 14);
+    text.slice(0, 3).forEach((x, i) => {
+      expect(x.x).toBeCloseTo(l.boxes[i].sign.x, 0);
+      expect(x.y).toBeCloseTo(l.boxes[i].sign.y, 0);
+    });
+  });
+
+  it('shares its page with a second one, each above its own figure number', async () => {
+    const bytes = await source([{}]);
+    const one = addFlow(await sheetsOf(bytes), ['I', 'II']);
+    const doc = addChart(one, one.sheets[1].id, ['III', 'IV']);
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([['a', bytes]]),
+      arial: null,
+      font,
+      raster: noRaster,
+    });
+    expect((await open(out.bytes)).numPages).toBe(2);
+    const text = (await textOf(out.bytes, 1)).sort((a, b) => a.y - b.y);
+    expect(text.map((x) => x.str)).toEqual(['I', 'II', 'Fig. 2', 'III', 'IV', 'Fig. 3']);
+  });
+
+  it('has arrowheads or plain lines, as chosen', () => {
+    const doc = addFlow(docOf(), ['I', 'II', 'III']);
+    const heads = (d: FigDoc) =>
+      flowOps(
+        layoutFlow({ ...d.sheets[0], flow: d.sheets[0].flow! }, 14),
+        [1, 0, 0, -1, 0, 842],
+        'F'
+      )
+        .split('\n')
+        .filter((x) => x.endsWith(' h f')).length;
+    expect(heads(doc)).toBe(2);
+    expect(heads(setArrows(doc, 1, false))).toBe(0);
   });
 });
 
