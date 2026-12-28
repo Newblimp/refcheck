@@ -7,7 +7,7 @@ import { layOutImage } from './imageSheet.ts';
 import { flowOps, invert, overlayOps, patchOps, pdfString } from './overlay.ts';
 import { layoutFlow } from './flow.ts';
 import { CAP, textWidth } from './geometry.ts';
-import { addChart, addFlow, addLabels, glue, kept, moveSheet, setArrows, setOff } from './model.ts';
+import { addChart, addFlow, addLabels, glue, kept, moveSheet, setJoin, setOff } from './model.ts';
 import { layoutPatch } from './relabel.ts';
 import { docOf, labelOf } from './fixture.ts';
 import type { Raster } from './exportPdf.ts';
@@ -308,7 +308,7 @@ describe('exportFigures: a flowchart', () => {
         .split('\n')
         .filter((x) => x.endsWith(' h f')).length;
     expect(heads(doc)).toBe(2);
-    expect(heads(setArrows(doc, 1, false))).toBe(0);
+    expect(heads(setJoin(doc, 1, { arrows: false }))).toBe(0);
   });
 });
 

@@ -7,17 +7,21 @@ import type { Box, Pt } from './geometry.ts';
 
 // ── THE FLOWCHART OF A METHOD ────────────────────────────────────────────────
 // A sheet nobody uploaded: the steps of a method as boxes, each holding its Roman
-// numeral and nothing else, joined by arrows or plain lines and captioned like any
-// other figure. The drafter says which step follows which; the drawing follows from
-// that. So there is nothing to place, and nothing here that can be out of line.
+// numeral and nothing else but the boxes of its sub-steps, joined by arrows or plain
+// lines and captioned like any other figure. The drafter says which step follows
+// which; the drawing follows from that. So there is nothing to place, and nothing
+// here that can be out of line.
 
 export interface Step {
   id: number;
   /** The numeral, where the drafter set it. Otherwise it is the one after the step
-   *  before, so a step can be put in or taken out without renumbering by hand. */
+   *  before, so a step can be put in or taken out without renumbering by hand. Of I.5
+   *  only ".5" is kept inside the box of I, so that it stays the fifth in there. */
   sign?: string;
   /** The steps it follows, by id, where that is not simply the one before it. */
   after?: number[];
+  /** A sub-step: it stands inside the box of the last step above that is none. */
+  sub?: boolean;
 }
 
 export interface Flow {
@@ -25,6 +29,9 @@ export interface Flow {
   charts: Step[][];
   /** Arrows between the boxes, or plain lines. */
   arrows: boolean;
+  /** Whether sub-steps are joined as well. Otherwise they are just boxes in the box of
+   *  their step, one below the other. */
+  linked?: boolean;
 }
 
 /** Two short methods share a sheet; more would leave neither room to be read. */
@@ -62,20 +69,67 @@ export function nextSign(sign: string): string {
   return isRoman(sign) ? toRoman(romanToInt(head) + 1) : String(parseInt(sign, 10) + 1);
 }
 
-/** The numeral of every step. */
-export function stepSigns(steps: Step[]): string[] {
-  let last = '';
-  return steps.map((s) => (last = s.sign ?? (last ? nextSign(last) : 'I')));
+/** For every step the place in the list of the one whose box it stands in, or null. */
+export function hosts(steps: Step[]): (number | null)[] {
+  let host: number | null = null;
+  return steps.map((s, i) => {
+    if (s.sub && host !== null) return host;
+    host = i;
+    return null;
+  });
 }
+
+/** What makes `sign` a sub-step of `step`: ".1" of I.1 in I, "a" of 10a in 10. */
+function tail(step: string, sign: string): string | null {
+  const rest = sign.startsWith(step) ? sign.slice(step.length) : '';
+  return (isRoman(step) ? /^\.\d+$/ : /^[a-z]$/).test(rest) ? rest : null;
+}
+
+/** The first sub-step of a step, and the one after another. */
+function firstSub(step: string): string {
+  const sub = step + (isRoman(step) ? '.1' : 'a');
+  return isSignToken(sub) ? sub : nextSign(step);
+}
+function nextSub(sign: string): string {
+  const [, n, letter] = /^(\d+)([a-y])$/.exec(sign) ?? [];
+  return letter ? n + String.fromCharCode(letter.charCodeAt(0) + 1) : nextSign(sign);
+}
+
+/** Go through the steps counting: `own` says what a step is called, given what the
+ *  step around it is called, or leaves it to the count. */
+function number(
+  steps: Step[],
+  own: (i: number, around: string) => string | null | undefined
+): { sign: string; counted: string; around: string }[] {
+  const host = hosts(steps);
+  let [step, sub] = ['', ''];
+  return steps.map((_, i) => {
+    if (host[i] === null) {
+      const counted = step ? nextSign(step) : 'I';
+      [step, sub] = [own(i, '') ?? counted, ''];
+      return { sign: step, counted, around: '' };
+    }
+    const counted = sub ? nextSub(sub) : firstSub(step);
+    sub = own(i, step) ?? counted;
+    return { sign: sub, counted, around: step };
+  });
+}
+
+/** The numeral of every step. */
+export const stepSigns = (steps: Step[]): string[] =>
+  number(steps, (i, around) => {
+    const sign = steps[i]?.sign;
+    if (!sign || !/^[.a-z]/.test(sign)) return sign;
+    return tail(around, around + sign) && around + sign;
+  }).map((x) => x.sign);
 
 /** The steps with these numerals, set by hand only where counting would not arrive
  *  at them. */
 export function withSigns(steps: Step[], signs: string[]): Step[] {
-  let last = '';
+  const all = number(steps, (i) => signs[i]);
   return steps.map(({ sign: _, ...s }, i) => {
-    const counted = last ? nextSign(last) : 'I';
-    last = signs[i] ?? counted;
-    return last === counted ? s : { ...s, sign: last };
+    const { sign = '', counted, around = '' } = all[i] ?? {};
+    return sign === counted ? s : { ...s, sign: (around && tail(around, sign)) || sign };
   });
 }
 
@@ -107,36 +161,59 @@ export function stepsInText(text: string, signs: SignName[]): string[] {
 
 // ── Which follows which ──────────────────────────────────────────────────────
 
+/** For every step the one before it that stands where it does: beside it among the
+ *  steps, or in the same box. */
+function usual(steps: Step[]): number[][] {
+  const host = hosts(steps);
+  const last = new Map<number | null, number>();
+  return steps.map((s, i) => {
+    const at = host[i] ?? null;
+    const before = last.get(at);
+    last.set(at, s.id);
+    return before === undefined ? [] : [before];
+  });
+}
+
 /** For every step the ids of those it follows. */
 export const follows = (steps: Step[]): number[][] =>
-  steps.map((s, i) => {
-    const before = steps[i - 1];
-    return s.after ?? (before ? [before.id] : []);
-  });
+  usual(steps).map((ids, i) => steps[i]?.after ?? ids);
 
 /** Set what a step follows; null for the one before it, whichever that is. */
 export function setAfter(steps: Step[], id: number, after: number[] | null): Step[] {
-  const at = steps.findIndex((s) => s.id === id);
-  const usual = at > 0 ? [steps[at - 1]?.id] : [];
-  const own = after && after.join() !== usual.join() ? after : null;
+  const before = usual(steps)[steps.findIndex((s) => s.id === id)];
+  const own = after && after.join() !== before?.join() ? after : null;
   return steps.map(({ after: old, ...s }) => {
     const now = s.id === id ? own : old;
     return now ? { ...s, after: now } : s;
   });
 }
 
+/** Forget what a step followed that now stands elsewhere: no line leads into a box. */
+function tidy(steps: Step[]): Step[] {
+  const host = hosts(steps);
+  const at = new Map(steps.map((s, i) => [s.id, host[i]]));
+  return steps.reduce((all, { id, after }, i) => {
+    const left = after?.filter((x) => at.get(x) === host[i]);
+    return left ? setAfter(all, id, left.length || !after?.length ? left : null) : all;
+  }, steps);
+}
+
 /** "I, IV", "i und iv" → the steps meant, "–" → none, "" → null: the one before.
- *  Undefined when it names a step there is not, or the step itself. */
+ *  Undefined when it names a step there is not, the step itself, or one that does not
+ *  stand where it does: a sub-step follows those in its box. */
 export function parseAfter(steps: Step[], id: number, raw: string): number[] | null | undefined {
   const text = raw.trim();
   if (!text) return null;
   if (/^[-–—0]$/.test(text)) return [];
   const signs = stepSigns(steps);
+  const host = hosts(steps);
+  const own = host[steps.findIndex((s) => s.id === id)];
   const out = new Set<number>();
   for (const word of text.split(/[\s,;+&]+|\b(?:and|und|or|oder)\b/i)) {
     if (!word) continue;
-    const step = steps[signs.indexOf(word.toUpperCase())] ?? steps[signs.indexOf(word)];
-    if (!step || step.id === id) return undefined;
+    const at = [word.toUpperCase(), word].map((w) => signs.indexOf(w)).find((i) => i >= 0) ?? -1;
+    const step = steps[at];
+    if (!step || step.id === id || host[at] !== own) return undefined;
     out.add(step.id);
   }
   return out.size ? steps.map((s) => s.id).filter((x) => out.has(x)) : undefined;
@@ -144,36 +221,83 @@ export function parseAfter(steps: Step[], id: number, raw: string): number[] | n
 
 // ── Editing ──────────────────────────────────────────────────────────────────
 
-/** Set a step's numeral, or with null let it be counted again. */
+/**
+ * Set a step's numeral, or with null let it be counted again. The numeral says where the
+ * step stands: I.3 below step I goes into the box of that, and III comes out of it.
+ */
 export function setSign(steps: Step[], id: number, sign: string | null): Step[] {
-  const set = steps.map(({ sign: old, ...s }) => {
-    const now = s.id === id ? sign : old;
-    return now ? { ...s, sign: now } : s;
+  const at = steps.findIndex((s) => s.id === id);
+  const signs = stepSigns(steps);
+  const above = steps.reduce((last, s, i) => (i < at && !s.sub ? i : last), -1);
+  const inside = !!sign && !!tail(signs[above] ?? '-', sign);
+  const set = steps.map((s) => {
+    if (s.id !== id) return s;
+    const { sign: _, sub, ...rest } = s;
+    if (!sign) return sub ? { ...rest, sub } : rest;
+    // 10a below 10 may well be a step of its own; what is put in there stays.
+    return inside && (sub || sign.includes('.')) ? { ...rest, sign, sub: true } : { ...rest, sign };
   });
-  return withSigns(set, stepSigns(set));
+  return tidy(withSigns(set, stepSigns(set)));
 }
 
+/** Put steps in behind another and all that is in its box, or last. */
 export const insertAfter = (steps: Step[], id: number | null, more: Step[]): Step[] => {
-  const at = id === null ? steps.length : steps.findIndex((s) => s.id === id) + 1;
+  let at = id === null ? steps.length : steps.findIndex((s) => s.id === id) + 1;
+  if (!steps[at - 1]?.sub) while (steps[at]?.sub) at++;
   return [...steps.slice(0, at), ...more, ...steps.slice(at)];
 };
 
+/** Add steps with these numerals: a sub-step in its place in the box of its step, where
+ *  the chart has that, and the others last. */
+export const addSigns = (steps: Step[], more: string[], newId: () => number): Step[] =>
+  more.reduce((all, sign) => {
+    const signs = stepSigns(all);
+    const host = all.findIndex(
+      (s, i) => !s.sub && sign.includes('.') && tail(signs[i] ?? '', sign)
+    );
+    let at = host < 0 ? all.length : host + 1;
+    while (host >= 0 && all[at]?.sub && compareSigns(signs[at] ?? '', sign) < 0) at++;
+    const step: Step = host < 0 ? { id: newId() } : { id: newId(), sub: true };
+    return withSigns(
+      [...all.slice(0, at), step, ...all.slice(at)],
+      [...signs.slice(0, at), sign, ...signs.slice(at)]
+    );
+  }, steps);
+
+/** Give the step called `from` the numeral `to`, and its sub-steps theirs with it. The
+ *  others keep what they are called. */
+export function renumberStep(steps: Step[], from: string, to: string): Step[] {
+  const signs = stepSigns(steps);
+  const host = hosts(steps);
+  return withSigns(
+    steps,
+    signs.map((x, i) => {
+      if (x === from) return to;
+      const rest = signs[host[i] ?? -1] === from ? tail(from, x) : null;
+      return rest && tail(to, to + rest) ? to + rest : x;
+    })
+  );
+}
+
 /**
- * Take a step out. What followed it now follows what it followed. A numeral set by
- * hand stays behind for the next step, as it belongs to the place in the order: V,
- * VI, VII without its first is V, VI.
+ * Take a step out, with all that is in its box. What followed it now follows what it
+ * followed. A numeral set by hand stays behind for the next step, as it belongs to the
+ * place in the order: V, VI, VII without its first is V, VI.
  */
 export function removeStep(steps: Step[], id: number): Step[] {
+  const host = hosts(steps);
   const at = steps.findIndex((s) => s.id === id);
   const all = follows(steps);
   const mine = all[at] ?? [];
   const sign = steps[at]?.sign;
+  const next = steps.findIndex((_, i) => i > at && host[i] === host[at]);
   const rest = steps
-    .map((s, i) => (sign && i === at + 1 && !s.sign ? { ...s, sign } : s))
-    .filter((s) => s.id !== id);
-  return steps.reduce((out, s, i) => {
-    if (s.id === id) return out;
-    const after = new Set((all[i] ?? []).flatMap((x) => (x === id ? mine : [x])));
+    .map((s, i) => (sign && i === next && !s.sign ? { ...s, sign } : s))
+    .filter((_, i) => i !== at && host[i] !== at);
+  return rest.reduce((out, s) => {
+    const after = new Set(
+      (all[steps.findIndex((x) => x.id === s.id)] ?? []).flatMap((x) => (x === id ? mine : [x]))
+    );
     // In the order of the steps, as parseAfter has them; and nothing follows itself.
     const ids = steps.map((x) => x.id).filter((x) => after.has(x) && x !== s.id);
     return setAfter(out, s.id, ids);
@@ -211,7 +335,8 @@ export function chartFigs(figs: string, n: number, taken?: Set<string>): string[
 // Steps stand in rows, each below the ones it follows; steps that follow the same
 // one share a row. A line to the next row goes down through the gap. One that skips
 // a row passes the chart on the right, and one that leads back up passes it on the
-// left. So no line ever runs through a box.
+// left. So no line ever runs through a box. The sub-steps of a step are a chart of the
+// same kind inside its box, which is as large as that takes.
 
 /** A piece of text by its left end and baseline. */
 export interface Word extends Pt {
@@ -225,6 +350,7 @@ export interface FlowBox {
 export interface FlowLayout {
   /** Font size used: the one asked for, or as large as the steps leave room for. */
   size: number;
+  /** A box comes before the ones inside it. */
   boxes: FlowBox[];
   /** What joins the boxes, as corner points, and the heads of the arrows. */
   links: Pt[][];
@@ -253,6 +379,14 @@ const LANE = 1.4;
 const CAPTION = 1.3;
 const CAPTION_GAP = 2;
 const MAX_COLS = 4;
+/** In a box with sub-steps: for its own numeral above them, around them, and between
+ *  their rows, of which so many make a column. */
+const BAND = 1.9;
+const EDGE = 1.1;
+const SUB_GAP = 1.6;
+const SUB_ROWS = 10;
+/** Between sub-steps that nothing joins, either way. */
+const LOOSE = 0.8;
 /** Between two charts, at least: clearly more than between a chart and its caption. */
 const APART = 5;
 
@@ -378,19 +512,35 @@ export interface FlowSheet {
   h: number;
 }
 
+/** A step as it is drawn, measured in multiples of the font size. */
+interface Item {
+  id: number;
+  sign: string;
+  w: number;
+  h: number;
+  /** What is in its box. */
+  inner: Chart | null;
+}
+
+/** A row of boxes: its column, its height, and what is above it there. */
+interface Row {
+  col: number;
+  h: number;
+  boxes: number;
+  gaps: number;
+}
+
 /** A chart in so many columns, measured in multiples of the font size. */
 interface Chart {
-  steps: Step[];
-  signs: string[];
+  items: Item[];
   a: Arrangement;
   name: string;
-  cols: number;
-  perCol: number;
-  boxW: number;
-  /** From one column to the next. */
+  rows: Row[];
+  /** From one column to the next, and from one box of a row to the next. */
   pitch: number;
-  /** Half of a column's boxes, and how far the lines beside them reach. */
+  /** Half of a column's boxes, all of them, and the room for lines on either side. */
   half: number;
+  across: number;
   left: number;
   right: number;
   /** All of it, and with a caption wider than that. */
@@ -398,34 +548,101 @@ interface Chart {
   span: number;
   /** Room above the first row, where a line comes in from above. */
   head: number;
-  /** Its height without the gaps between its rows, and how many of those there are. */
-  fixed: number;
-  gaps: number;
 }
 
-function measure(steps: Step[], a: Arrangement, figs: string, wanted: number): Chart {
-  const signs = stepSigns(steps);
-  const name = caption(figs);
-  const perCol = Math.ceil(a.rows / wanted);
-  const cols = Math.ceil(a.rows / perCol);
-  const boxW = Math.max(BOX_W, ...signs.map((s) => textWidth(s, 1) + 2 * PAD));
-  const pitch = boxW + ASIDE;
-  const half = (a.widest * pitch - ASIDE) / 2;
-  const reach = (side: 1 | -1) =>
-    half + LANE * Math.max(0, ...a.lanes.map((l) => (l.side === side ? l.lane + 1 : 0)));
-  const [left, right] = [reach(-1), reach(1)];
-  const wide = left + right + (cols - 1) * pitch;
+/** Break rows into at most `n` columns of about the same height. */
+function columns(heights: number[], n: number): Row[] {
+  let limit = Math.max(0, ...heights);
+  for (;;) {
+    // What it would take for one more row to go into some column.
+    let more = Infinity;
+    let at: Row = { col: 0, h: 0, boxes: 0, gaps: 0 };
+    const rows = heights.map((h, i) => {
+      const boxes = at.boxes + at.h;
+      const tall = boxes + (at.gaps + 1) * GAP + h;
+      const fits = tall <= limit + 1e-9;
+      if (i && !fits) more = Math.min(more, tall);
+      if (!i) at = { col: 0, h, boxes: 0, gaps: 0 };
+      else if (fits) at = { col: at.col, h, boxes, gaps: at.gaps + 1 };
+      else at = { col: at.col + 1, h, boxes: 0, gaps: 0 };
+      return at;
+    });
+    if (at.col < n) return rows;
+    limit = more;
+  }
+}
+
+/** Only a plain sequence can go on in another column. */
+const isPlain = (a: Arrangement) => a.widest < 2 && !a.lanes.length;
+
+function measure(
+  items: Item[],
+  a: Arrangement,
+  name: string,
+  wanted: number,
+  aside = ASIDE
+): Chart {
+  const heights = Array.from({ length: a.rows }, (_, r) =>
+    Math.max(...items.filter((_, i) => a.places[i]?.row === r).map((x) => x.h))
+  );
+  const rows = columns(heights, wanted);
+  const cols = (rows[rows.length - 1]?.col ?? 0) + 1;
+  const pitch = Math.max(BOX_W, ...items.map((x) => x.w)) + aside;
+  const half = (a.widest * pitch - aside) / 2;
+  const across = 2 * half + (cols - 1) * pitch;
+  const beside = (side: 1 | -1) =>
+    LANE * Math.max(0, ...a.lanes.map((l) => (l.side === side ? l.lane + 1 : 0)));
+  const [left, right] = [beside(-1), beside(1)];
+  const wide = left + across + right;
   const fromAbove = a.lanes.some(({ to, side }) => {
     const p = a.places[to];
     return p?.row === 0 && !(side > 0 ? p.last : p.first);
   });
-  const head = fromAbove ? GAP * (1 - IN) : 0;
   return {
-    ...{ steps, signs, a, name, cols, perCol, boxW, pitch, half, left, right, wide, head },
+    ...{ items, a, name, rows, pitch, half, across, left, right, wide },
     span: Math.max(wide, textWidth(name, CAPTION)),
-    fixed: head + perCol * BOX_H + (name ? CAPTION_GAP + CAPTION * CAP : 0),
-    gaps: perCol - 1,
+    head: fromAbove ? GAP * (1 - IN) : 0,
   };
+}
+
+/** How tall a chart is with so much between its rows. */
+const tall = (c: Chart, gap: number): number =>
+  c.head +
+  Math.max(0, ...c.rows.map((r) => r.boxes + r.gaps * gap + r.h)) +
+  (c.name ? CAPTION_GAP + CAPTION * CAP : 0);
+
+/** The boxes of a chart, each with the chart that is in it, and how they are arranged. */
+function boxesOf(steps: Step[], linked?: boolean): [Item[], Arrangement] {
+  const signs = stepSigns(steps);
+  const host = hosts(steps);
+  const w = Math.max(BOX_W, ...signs.map((s) => textWidth(s, 1) + 2 * PAD));
+  // Seen by themselves the steps in a box are steps like any others.
+  const within = (at: number | null): [Item[], Arrangement] => {
+    const here = steps.flatMap((_, i) => (host[i] === at ? [i] : []));
+    const items = here.map((i): Item => {
+      const own = { id: steps[i]?.id ?? 0, sign: signs[i] ?? '' };
+      if (at !== null || !host.includes(i)) return { ...own, w, h: BOX_H, inner: null };
+      const [subs, a] = within(i);
+      const cols = isPlain(a) ? Math.ceil(a.rows / SUB_ROWS) : 1;
+      const inner = measure(subs, a, '', cols, linked ? ASIDE : LOOSE);
+      return {
+        ...own,
+        // Alike on both sides, so that they stand below the numeral.
+        w: inner.across + 2 * Math.max(inner.left, inner.right) + 2 * EDGE,
+        h: BAND + tall(inner, linked ? SUB_GAP : LOOSE) + EDGE,
+        inner,
+      };
+    });
+    const loose = at !== null && !linked;
+    const a = arrange(
+      here.map((i) => {
+        const { id = 0, after } = steps[i] ?? {};
+        return after && !loose ? { id, after } : { id };
+      })
+    );
+    return [items, loose ? { ...a, near: [] } : a];
+  };
+  return within(null);
 }
 
 type Extent = [number, number];
@@ -433,35 +650,37 @@ type Extent = [number, number];
 /** Draw a chart from `y` down, in the middle between `x0` and `x1`. */
 function draw(
   c: Chart,
-  arrows: boolean,
+  flow: Flow,
   size: number,
   gap: number,
   y: number,
   [x0, x1]: Extent
 ): Omit<FlowLayout, 'size'> {
-  const { a, perCol } = c;
-  const boxW = c.boxW * size;
-  const boxH = BOX_H * size;
+  const { a } = c;
   const pitch = c.pitch * size;
   const half = c.half * size;
+  const across = c.across * size;
   const top = y + c.head * size;
   const midX = (x0 + x1) / 2;
   // Room for a line on one side only must not push the boxes off the middle, unless
   // there is no other way.
   const left = Math.min(
-    Math.max(midX - half - ((c.cols - 1) * pitch) / 2, x0 + c.left * size - half),
-    x1 - (c.wide - c.left) * size - half
+    Math.max(midX - across / 2, x0 + c.left * size),
+    x1 - c.right * size - across
   );
-  const boxes = c.steps.map((s, i): FlowBox => {
-    const p = a.places[i] ?? { row: 0, x: 0 };
-    const col = Math.floor(p.row / perCol);
-    const cx = left + half + (p.x + col) * pitch;
-    const y0 = top + (p.row % perCol) * (boxH + gap);
-    const text = c.signs[i] ?? '';
+  const rowOf = (i: number): Row =>
+    c.rows[a.places[i]?.row ?? 0] ?? { col: 0, h: 0, boxes: 0, gaps: 0 };
+  const topOf = (i: number) => top + rowOf(i).boxes * size + rowOf(i).gaps * gap;
+  /** Where the gap below a row begins, however tall this box in it is. */
+  const lowOf = (i: number) => topOf(i) + rowOf(i).h * size;
+  const boxes = c.items.map(({ id, sign: text, w, h, inner }, i): FlowBox => {
+    const cx = left + half + ((a.places[i]?.x ?? 0) + rowOf(i).col) * pitch;
+    const y0 = topOf(i);
+    const line = inner ? BAND + EDGE / 4 : h;
     return {
-      id: s.id,
-      box: { x0: cx - boxW / 2, y0, x1: cx + boxW / 2, y1: y0 + boxH },
-      sign: { text, x: cx - textWidth(text, size) / 2, y: y0 + (boxH + CAP * size) / 2 },
+      id,
+      box: { x0: cx - (w * size) / 2, y0, x1: cx + (w * size) / 2, y1: y0 + h * size },
+      sign: { text, x: cx - textWidth(text, size) / 2, y: y0 + ((line + CAP) / 2) * size },
     };
   });
 
@@ -475,9 +694,9 @@ function draw(
     const square = isSquare(edges, cx);
     for (const { from, to } of edges) {
       const [s, t] = [boxOf(from), boxOf(to)];
-      if (t.y0 < s.y1) {
+      if (rowOf(from).col !== rowOf(to).col) {
         // On to the next column: round by the space between them.
-        const turn = (s.x1 + t.x0) / 2;
+        const turn = cx(from) + pitch / 2;
         paths.push([
           { x: s.x1, y: cy(from) },
           { x: turn, y: cy(from) },
@@ -490,23 +709,27 @@ function draw(
         { x: cx(from), y: s.y1 },
         { x: cx(to), y: t.y0 },
       ];
-      const y = s.y1 + gap * MID;
-      const bend = square && Math.abs(start.x - end.x) > 0.01;
-      paths.push(bend ? [start, { x: start.x, y }, { x: end.x, y }, end] : [start, end]);
+      const low = lowOf(from);
+      const y = low + gap * MID;
+      if (Math.abs(start.x - end.x) <= 0.01) paths.push([start, end]);
+      else if (square) paths.push([start, { x: start.x, y }, { x: end.x, y }, end]);
+      // Straight across, but not before it is past a taller box beside it.
+      else paths.push(low > s.y1 + 0.01 ? [start, { x: start.x, y: low }, end] : [start, end]);
     }
   }
 
   for (const { from, to, side, lane } of a.lanes) {
     const [s, t] = [boxOf(from), boxOf(to)];
-    const x = left + half + side * (half + (lane + 1) * LANE * size);
+    const x = (side > 0 ? left + across : left) + side * (lane + 1) * LANE * size;
     const outer = (i: number) => (side > 0 ? a.places[i]?.last : a.places[i]?.first);
     // Where one line comes in and another leaves on the same side, they keep apart.
     const both = (i: number) =>
       a.lanes.some((l) => l.side === side && l.from === i) &&
       a.lanes.some((l) => l.side === side && l.to === i);
-    const off = (i: number, way: number) => cy(i) + (both(i) ? way * side * boxH * 0.22 : 0);
+    const off = (i: number, way: number) =>
+      cy(i) + (both(i) ? way * side * BOX_H * size * 0.22 : 0);
     const edgeOf = (b: Box) => (side > 0 ? b.x1 : b.x0);
-    const out = s.y1 + gap * OUT;
+    const out = lowOf(from) + gap * OUT;
     const into = t.y0 - gap * (1 - IN);
     paths.push([
       ...(outer(from)
@@ -533,7 +756,7 @@ function draw(
   }
 
   const heads: [Pt, Pt, Pt][] = [];
-  if (arrows)
+  if (flow.arrows)
     for (const path of paths) {
       const [from, tip] = path.slice(-2) as [Pt, Pt];
       const head = arrowHead(from, tip, size, Infinity);
@@ -546,14 +769,26 @@ function draw(
     }
 
   const big = size * CAPTION;
-  const bottom = top + perCol * boxH + (perCol - 1) * gap;
   const below = {
     text: c.name,
     size: big,
     x: midX - textWidth(c.name, big) / 2,
-    y: bottom + CAPTION_GAP * size + big * CAP,
+    y: Math.max(...c.items.map((_, i) => lowOf(i))) + CAPTION_GAP * size + big * CAP,
   };
-  return { boxes, links: paths, heads, captions: c.name ? [below] : [] };
+  const all = { boxes, links: paths, heads, captions: c.name ? [below] : [] };
+  return c.items.reduce((out, { inner }, i) => {
+    const { x0, x1, y0 } = boxOf(i);
+    if (!inner) return out;
+    const room: Extent = [x0 + EDGE * size, x1 - EDGE * size];
+    const between = (flow.linked ? SUB_GAP : LOOSE) * size;
+    const its = draw(inner, flow, size, between, y0 + BAND * size, room);
+    return {
+      ...out,
+      boxes: [...out.boxes, ...its.boxes],
+      links: [...out.links, ...its.links],
+      heads: [...out.heads, ...its.heads],
+    };
+  }, all);
 }
 
 /** Divide what is between `from` and `to` among charts that need so much each: what
@@ -580,22 +815,28 @@ interface Way {
 }
 
 function fit(charts: Chart[], beside: boolean, w: number, h: number, size: number): Way {
-  const sum = (of: (c: Chart) => number) => charts.reduce((n, c) => n + of(c), 0);
   const between = (charts.length - 1) * APART;
-  const wide = beside ? sum((c) => c.span) + between : Math.max(...charts.map((c) => c.span));
+  const add = (all: number[]) => all.reduce((a, b) => a + b, between);
+  const spans = charts.map((c) => c.span);
   // What stands on top of each other shares the height; what stands side by side has
   // all of it each.
-  const piles = beside
-    ? charts.map((c) => ({ fixed: c.fixed, gaps: c.gaps }))
-    : [{ fixed: sum((c) => c.fixed) + between, gaps: sum((c) => c.gaps) }];
-  const own = Math.min(size, w / wide, ...piles.map((p) => h / (p.fixed + p.gaps * MIN_GAP)));
-  const gap = Math.min(GAP, ...piles.map((p) => (p.gaps ? (h / own - p.fixed) / p.gaps : GAP)));
+  const need = (gap: number) => {
+    const each = charts.map((c) => tall(c, gap));
+    return beside ? Math.max(...each) : add(each);
+  };
+  const own = Math.min(size, w / (beside ? add(spans) : Math.max(...spans)), h / need(MIN_GAP));
+  let gap = GAP;
+  if (need(GAP) * own > h) {
+    // Which box is in the way depends on the gap, so it is closed in on.
+    gap = MIN_GAP;
+    for (let by = (GAP - MIN_GAP) / 2; by > 1e-9; by /= 2) if (need(gap + by) * own <= h) gap += by;
+  }
   return { charts, beside, size: own, gap };
 }
 
 /** Whether `a` is the better way: larger type, then fewer columns, then wider gaps. */
 function better(a: Way, b: Way): boolean {
-  const cols = (x: Way) => x.charts.reduce((n, c) => n + c.cols, 0);
+  const cols = (x: Way) => x.charts.reduce((n, c) => n + (c.rows[c.rows.length - 1]?.col ?? 0), 0);
   const by = [a.size - b.size, cols(b) - cols(a), a.gap - b.gap];
   return (by.find((d) => Math.abs(d) > 1e-6) ?? 0) > 0;
 }
@@ -613,9 +854,10 @@ export function layoutFlow({ flow, figs, w, h }: FlowSheet, size: number): FlowL
   // Every way to choose the columns of each chart.
   const choices = flow.charts.reduce<Chart[][]>(
     (all, steps, i) => {
-      const a = arrange(steps);
-      const max = a.widest > 1 || a.lanes.length ? 1 : Math.min(MAX_COLS, a.rows);
-      const own = Array.from({ length: max }, (_, n) => measure(steps, a, names[i] ?? '', n + 1));
+      const [items, a] = boxesOf(steps, flow.linked);
+      const max = isPlain(a) ? Math.min(MAX_COLS, a.rows) : 1;
+      const name = caption(names[i] ?? '');
+      const own = Array.from({ length: max }, (_, n) => measure(items, a, name, n + 1));
       return all.flatMap((before) => own.map((c) => [...before, c]));
     },
     [[]]
@@ -629,7 +871,7 @@ export function layoutFlow({ flow, figs, w, h }: FlowSheet, size: number): FlowL
 
   const { charts, beside, size: own } = way;
   const gap = way.gap * own;
-  const tall = charts.map((c) => c.fixed * own + c.gaps * gap);
+  const needs = charts.map((c) => tall(c, way.gap) * own);
   const [wideX, tallY]: [Extent, Extent] = [
     [area.x0, area.x1],
     [area.y0, area.y1],
@@ -642,11 +884,11 @@ export function layoutFlow({ flow, figs, w, h }: FlowSheet, size: number): FlowL
       )
     : charts.map(() => wideX);
   // Side by side they start at one height.
-  const ys = beside ? charts.map(() => tallY) : share(tallY, tall, APART * own);
+  const ys = beside ? charts.map(() => tallY) : share(tallY, needs, APART * own);
   const drawn = charts.map((c, i) => {
     const [y0, y1] = ys[i] ?? tallY;
-    const need = beside ? Math.max(...tall) : (tall[i] ?? 0);
-    return draw(c, flow.arrows, own, gap, y0 + (y1 - y0 - need) / 2, xs[i] ?? wideX);
+    const need = beside ? Math.max(...needs) : (needs[i] ?? 0);
+    return draw(c, flow, own, gap, y0 + (y1 - y0 - need) / 2, xs[i] ?? wideX);
   });
   return {
     size: own,

@@ -29,7 +29,7 @@ import {
   removeChart,
   renumber,
   renumberFigs,
-  setArrows,
+  setJoin,
   setFigs,
   setOff,
   toggleSkip,
@@ -55,7 +55,7 @@ import type { Pt } from '../../logic/figures/geometry.ts';
 import type { FigDoc, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
 import type { NewPatch } from '../../logic/figures/relabel.ts';
 import type { Typed } from '../../logic/figures/typeSign.ts';
-import type { StepChange } from './FlowPanel.tsx';
+import type { FlowPanelProps, StepChange } from './FlowPanel.tsx';
 import type { Armed, Proposal, Zoom } from './Stage.tsx';
 
 export interface FiguresProps {
@@ -451,7 +451,8 @@ export function Figures(props: FiguresProps) {
     void (sheet && edit((d) => editSteps(d, sheet.id, at, change)));
   const onAddChart = () => sheet && edit((d) => addChart(d, sheet.id, openSteps));
   const onRemoveChart = (at: number) => sheet && edit((d) => removeChart(d, sheet.id, at));
-  const onArrows = (arrows: boolean) => sheet && edit((d) => setArrows(d, sheet.id, arrows));
+  const onJoin: FlowPanelProps['onJoin'] = (join) =>
+    sheet && edit((d) => setJoin(d, sheet.id, join));
 
   // ── Distributing ──
   const park = (d: FigDoc, on: Sheet, signs: SignName[], map: InkMap | null): FigDoc => {
@@ -677,7 +678,7 @@ export function Figures(props: FiguresProps) {
         // There is nothing to place here, only sheets to turn and joins to choose.
         const by = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
         if (by) turn(by);
-        if (e.key === 'a' || e.key === 'l') onArrows(e.key === 'a');
+        if (e.key === 'a' || e.key === 'l') onJoin({ arrows: e.key === 'a' });
         return !!by || e.key === 'a' || e.key === 'l';
       }
       switch (e.key) {
@@ -850,7 +851,7 @@ export function Figures(props: FiguresProps) {
           focus={stepFocus}
           onActive={setActiveStep}
           onEdit={onSteps}
-          onArrows={onArrows}
+          onJoin={onJoin}
           onAddChart={onAddChart}
           onRemoveChart={onRemoveChart}
         />

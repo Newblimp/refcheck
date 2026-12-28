@@ -956,6 +956,65 @@ describe('Figures: a method flowchart', () => {
     expect(inFlow()).toEqual(['I', 'II', 'Fig. 3']);
   });
 
+  it('puts sub-steps into the box of a step, and takes them out with it', async () => {
+    await setup(method);
+    add();
+    const into = (sub: string, step: string) =>
+      fireEvent.click(screen.getByLabelText(`Add sub-step ${sub} inside the box of ${step}`));
+    into('I.1', 'I');
+    into('I.2', 'I');
+    fireEvent.click(screen.getByText('+ Sub-step III.1'));
+    const rows = () =>
+      [...document.querySelectorAll<HTMLInputElement>('.flow-sign')].map(
+        (x) => (x.closest('.sub') ? '- ' : '') + x.value
+      );
+    expect(rows()).toEqual(['I', '- I.1', '- I.2', 'II', 'III', '- III.1']);
+    expect([...inFlow()].sort()).toEqual(['Fig. 3', 'I', 'I.1', 'I.2', 'II', 'III', 'III.1']);
+    // Only the steps are joined: the sub-steps are boxes that follow nothing.
+    expect(heads()).toBe(2);
+    expect(screen.queryByLabelText('Step I.2 follows')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Insert a step after I.1'));
+    expect(rows().slice(0, 5)).toEqual(['I', '- I.1', '- I.2', '- I.3', 'II']);
+    fireEvent.click(screen.getByTitle('Remove step I and its sub-steps'));
+    expect(rows()).toEqual(['I', 'II', '- II.1']);
+  });
+
+  it('joins the sub-steps as well where that is wanted', async () => {
+    await setup(method);
+    add();
+    // Nothing to choose while there are none.
+    expect(screen.queryByText('Connected')).toBeNull();
+    const more = screen.getByLabelText('Add sub-step I.1 inside the box of I');
+    for (let i = 0; i < 3; i++) fireEvent.click(more);
+    expect(screen.getByText('Just boxes').getAttribute('aria-pressed')).toBe('true');
+    expect(heads()).toBe(2);
+    fireEvent.click(screen.getByText('Connected'));
+    expect(heads()).toBe(4);
+    // One follows what is in its box, and nothing else.
+    const el = field('Step I.3 follows');
+    enter(el, 'II');
+    expect(el.value).toBe('');
+    enter(el, 'I.1');
+    expect(el.value).toBe('I.1');
+    // Back to boxes, and what it followed is not forgotten over that.
+    fireEvent.click(screen.getByText('Just boxes'));
+    expect(heads()).toBe(2);
+    key('z', { ctrlKey: true });
+    expect(heads()).toBe(4);
+  });
+
+  it('moves a step into a box, or out of it, by its numeral', async () => {
+    await setup(method);
+    add();
+    enter(field('Numeral of step II'), 'i.1');
+    expect(field('Numeral of step I.1').closest('.sub')).not.toBeNull();
+    // The step after it counts on from the one around it.
+    expect(field('Step II follows').placeholder).toBe('I');
+    enter(field('Numeral of step I.1'), 'II');
+    expect(document.querySelector('.flow-step.sub')).toBeNull();
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'Fig. 3']);
+  });
+
   it('offers the numerals that come into the text later', async () => {
     const { rerender, props } = await setup(method);
     add();

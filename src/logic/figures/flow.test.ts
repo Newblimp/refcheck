@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  addSigns,
   arrange,
   caption,
   chartFigs,
@@ -9,6 +10,7 @@ import {
   nextSign,
   parseAfter,
   removeStep,
+  renumberStep,
   setAfter,
   setSign,
   signAfter,
@@ -32,6 +34,9 @@ const plain = (n: number) => flow(...Array<null>(n).fill(null));
 const sheet = (charts: Step[][], { arrows = true, figs = '3', size = 14 } = {}) =>
   layoutFlow({ flow: { charts, arrows }, figs, ...A4 }, size);
 const chart = (steps: Step[], how = {}) => sheet([steps], how);
+/** With its sub-steps joined as well. */
+const linked = (steps: Step[]) =>
+  layoutFlow({ flow: { charts: [steps], arrows: true, linked: true }, figs: '3', ...A4 }, 14);
 /** The same steps with other ids, as the second flowchart of a sheet has them. */
 const second = (steps: Step[]): Step[] =>
   steps.map((s) => ({
@@ -143,6 +148,105 @@ describe('which step follows which', () => {
   });
 });
 
+describe('sub-steps', () => {
+  /** Ids 1, 2, … of steps and sub-steps, in words: "s" and "-". */
+  const steps = (kinds: string): Step[] =>
+    [...kinds].map((k, i) => (k === '-' ? { id: i + 1, sub: true } : { id: i + 1 }));
+  const kinds = (all: Step[]) => all.map((s) => (s.sub ? '-' : 's')).join('');
+
+  it('are counted inside their step, and the steps past them', () => {
+    expect(stepSigns(steps('s--s-s'))).toEqual(['I', 'I.1', 'I.2', 'II', 'II.1', 'III']);
+    const [first, ...rest] = steps('s--');
+    expect(stepSigns([{ ...first, sign: '10' }, ...rest])).toEqual(['10', '10a', '10b']);
+  });
+
+  it('follow the one before in the same box, the first one none', () => {
+    expect(follows(steps('s--s-s'))).toEqual([[], [], [2], [1], [], [4]]);
+  });
+
+  it('follow only what stands in the same box, and a step only steps', () => {
+    const all = steps('s--s-');
+    expect(parseAfter(all, 3, 'I.1')).toEqual([2]);
+    expect(parseAfter(all, 2, 'I.2')).toEqual([3]);
+    for (const [id, raw] of [
+      [3, 'I'],
+      [5, 'I.2'],
+      [4, 'I.2'],
+      [4, 'I, I.1'],
+    ] as const)
+      expect(parseAfter(all, id, raw), `${id} ${raw}`).toBeUndefined();
+  });
+
+  it('take the numeral of their step with them, the ones set by hand too', () => {
+    const all = setSign(steps('s---s'), 3, 'I.5');
+    expect(stepSigns(all)).toEqual(['I', 'I.1', 'I.5', 'I.6', 'II']);
+    expect(stepSigns(setSign(all, 1, 'V'))).toEqual(['V', 'V.1', 'V.5', 'V.6', 'VI']);
+    const later = insertAfter([{ id: 9 }, ...all], 9, []);
+    expect(stepSigns(later).slice(1, 5)).toEqual(['II', 'II.1', 'II.5', 'II.6']);
+    expect(setSign(all, 3, null)).toEqual(steps('s---s'));
+  });
+
+  it('go into a box and come out of it by their numeral', () => {
+    const inside = setSign(steps('sss'), 2, 'I.1');
+    expect([kinds(inside), stepSigns(inside)]).toEqual(['s-s', ['I', 'I.1', 'II']]);
+    expect(follows(inside)).toEqual([[], [], [1]]);
+    const out = setSign(inside, 2, 'II');
+    expect(out).toEqual(steps('sss'));
+    // What came below it stays below it.
+    expect(stepSigns(setSign(steps('s---'), 3, 'II'))).toEqual(['I', 'I.1', 'II', 'II.1']);
+  });
+
+  it('are not made of a numeral that belongs to another step, or to none', () => {
+    expect(kinds(setSign(steps('sss'), 3, 'I.1'))).toBe('sss');
+    expect(kinds(setSign(steps('sss'), 1, 'I.1'))).toBe('sss');
+    const arabic = setSign(setSign(steps('ss'), 1, '10'), 2, '10a');
+    expect([kinds(arabic), stepSigns(arabic)]).toEqual(['ss', ['10', '10a']]);
+  });
+
+  it('leave no line behind that would lead into another box', () => {
+    // I.3 follows I.1; then I.2 comes out, and I.3 is its only sub-step.
+    let all = setAfter(steps('s---'), 4, [2]);
+    all = setSign(all, 3, 'II');
+    expect(follows(all)).toEqual([[], [], [1], []]);
+    expect(all[3].after).toBeUndefined();
+  });
+
+  it('go in behind another, or last in the box', () => {
+    const put = (id: number | null, sub: boolean) =>
+      insertAfter(steps('s--s'), id, [sub ? { id: 9, sub } : { id: 9 }]).map((s) => s.id);
+    expect(put(2, true)).toEqual([1, 2, 9, 3, 4]);
+    expect(put(1, true)).toEqual([1, 2, 3, 9, 4]);
+    // A step goes behind the whole box.
+    expect(put(1, false)).toEqual([1, 2, 3, 9, 4]);
+    expect(put(null, true)).toEqual([1, 2, 3, 4, 9]);
+  });
+
+  it('go with their step, whose followers follow what it followed', () => {
+    const all = steps('ss--s-');
+    const rest = removeStep(all, 2);
+    expect(rest.map((s) => s.id)).toEqual([1, 5, 6]);
+    expect(follows(rest)).toEqual([[], [1], []]);
+    expect(removeStep(all, 3).map((s) => s.id)).toEqual([1, 2, 4, 5, 6]);
+    expect(stepSigns(removeStep(setSign(all, 2, 'V'), 2))).toEqual(['I', 'V', 'V.1']);
+  });
+
+  it('come from the text into the box of their step', () => {
+    let seq = 0;
+    const id = () => ++seq;
+    const all = addSigns([], ['I', 'I.1', 'I.3', 'II', 'IV.1'], id);
+    // There is no IV around IV.1, so it stands by itself.
+    expect([kinds(all), stepSigns(all)]).toEqual(['s--ss', ['I', 'I.1', 'I.3', 'II', 'IV.1']]);
+    const more = addSigns(all, ['I.2', 'II.1', 'III'], id);
+    expect(stepSigns(more)).toEqual(['I', 'I.1', 'I.2', 'I.3', 'II', 'II.1', 'IV.1', 'III']);
+    expect(new Set(more.map((s) => s.id)).size).toBe(8);
+  });
+
+  it('are renumbered with their step', () => {
+    expect(stepSigns(renumberStep(steps('s-s-'), 'I', 'V'))).toEqual(['V', 'V.1', 'II', 'II.1']);
+    expect(stepSigns(renumberStep(steps('s--s'), 'I.1', 'I.4'))).toEqual(['I', 'I.4', 'I.2', 'II']);
+  });
+});
+
 describe('chartFigs', () => {
   it('gives each flowchart its own of the numbers on the sheet', () => {
     expect(chartFigs('3, 4', 2)).toEqual(['3', '4']);
@@ -199,6 +303,8 @@ const crossings = (l: FlowLayout) =>
       .slice(1)
       .flatMap((q, i) => l.boxes.filter(({ box }) => through(path[i], q, box)).map((b) => b.id))
   );
+/** Whether a box lies within another. */
+const holds = (a: Box, b: Box) => a.x0 < b.x0 && b.x1 < a.x1 && a.y0 < b.y0 && b.y1 < a.y1;
 const overlaps = (l: FlowLayout) =>
   l.boxes.some(({ box: a }, i) =>
     l.boxes
@@ -285,6 +391,134 @@ describe('layoutFlow', () => {
         expect(p.y, what).toBeGreaterThanOrEqual(y0 - 0.1);
         expect(p.y, what).toBeLessThanOrEqual(y1 + 0.1);
       }
+    }
+  });
+
+  it('stacks sub-steps in the box of their step as mere boxes, if not told otherwise', () => {
+    const steps = [{ id: 1 }, { id: 2, sub: true }, { id: 3, sub: true, after: [] }, { id: 4 }];
+    const l = chart(steps);
+    const box = (id: number) => l.boxes.find((b) => b.id === id)!.box;
+    expect(holds(box(1), box(2)) && holds(box(1), box(3))).toBe(true);
+    // One below the other, whatever they would follow if they were joined.
+    expect(box(3).x0).toBeCloseTo(box(2).x0);
+    expect(box(3).y0).toBeGreaterThan(box(2).y1);
+    // Only the steps are joined, and the box is smaller for it.
+    expect(l.links).toHaveLength(1);
+    expect(l.heads).toHaveLength(1);
+    const joined = linked(steps.map(({ after: _, ...x }) => x)).boxes[0].box;
+    expect(box(1).y1 - box(1).y0).toBeLessThan(joined.y1 - joined.y0);
+  });
+
+  it('puts many of them side by side in columns', () => {
+    const l = chart([
+      { id: 1 },
+      ...Array.from({ length: 24 }, (_, i) => ({ id: i + 2, sub: true })),
+    ]);
+    const [around, ...inner] = l.boxes;
+    expect(l.links).toEqual([]);
+    expect(new Set(inner.map((b) => Math.round(b.box.x0))).size).toBe(3);
+    expect(inner.every((b) => holds(around.box, b.box))).toBe(true);
+    expect(overlaps({ ...l, boxes: inner })).toBe(false);
+    expect(l.size).toBe(14);
+  });
+
+  it('draws sub-steps in the box of their step, below its numeral', () => {
+    const l = linked([{ id: 1 }, { id: 2, sub: true }, { id: 3, sub: true }, { id: 4 }]);
+    const box = (id: number) => l.boxes.find((b) => b.id === id)!;
+    expect(box(1).sign.text).toBe('I');
+    for (const id of [2, 3]) {
+      expect(holds(box(1).box, box(id).box)).toBe(true);
+      expect(box(id).box.y0).toBeGreaterThan(box(1).sign.y);
+    }
+    expect(holds(box(1).box, box(4).box)).toBe(false);
+    // I.1 to I.2, and the box of I as a whole to II.
+    expect(l.links).toHaveLength(2);
+    expect(l.links[0][0].y).toBeCloseTo(box(1).box.y1);
+    expect(l.heads[0][0].y).toBeCloseTo(box(4).box.y0);
+    expect(l.links[1][0].y).toBeCloseTo(box(2).box.y1);
+    expect(l.size).toBe(14);
+  });
+
+  it('breaks columns by height where some boxes are taller', () => {
+    const l = chart(
+      Array.from({ length: 24 }, (_, i) => (i % 4 ? { id: i + 1, sub: true } : { id: i + 1 }))
+    );
+    expect(l.size).toBe(14);
+    const outer = l.boxes.filter((b) => !l.boxes.some((o) => holds(o.box, b.box)));
+    expect(outer).toHaveLength(6);
+    expect(new Set(outer.map((b) => Math.round(b.box.x0))).size).toBe(2);
+  });
+
+  it('leads a slanted line past a taller box beside it first', () => {
+    // Two start, the second with sub-steps; one follows both, another the first only.
+    const l = chart([
+      { id: 1 },
+      { id: 2, after: [] },
+      ...[21, 22, 23].map((id) => ({ id, sub: true })),
+      { id: 3, after: [1, 2] },
+      { id: 4, after: [1] },
+    ]);
+    const outer = l.boxes.filter((b) => b.id < 20);
+    const lines = l.links.slice(0, 3);
+    expect(lines.some((path) => path.length === 3)).toBe(true);
+    expect(crossings({ ...l, links: lines, boxes: outer })).toEqual([]);
+  });
+
+  it('keeps every line of a box in it, and clear of all others, whatever follows what', () => {
+    let seed = 23;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const { x0, x1, y0, y1 } = usable(A4.w, A4.h);
+    const some = (own: number, ids: number[]) =>
+      random(3) ? {} : { after: ids.filter((x) => x !== own && !random(3)) };
+    for (let round = 0; round < 400; round++) {
+      const tops = Array.from({ length: 1 + random(5) }, (_, i) => 100 * (i + 1));
+      const steps = tops.flatMap((id): Step[] => {
+        const subs = Array.from({ length: random(3) ? random(6) : 0 }, (_, i) => id + i + 1);
+        return [
+          { id, ...some(id, tops) },
+          ...subs.map((x) => ({ id: x, sub: true, ...some(x, subs) })),
+        ];
+      });
+      const l = (round % 4 ? linked : chart)(steps);
+      const what = JSON.stringify(steps);
+      const inBox = (p: Pt, b: Box) =>
+        p.x > b.x0 - 0.1 && p.x < b.x1 + 0.1 && p.y > b.y0 - 0.1 && p.y < b.y1 + 0.1;
+      const outer = l.boxes.filter((b) => b.id % 100 === 0);
+      const inner = l.boxes.filter((b) => b.id % 100);
+      expect(l.boxes).toHaveLength(steps.length);
+      expect(overlaps({ ...l, boxes: outer }), what).toBe(false);
+      expect(overlaps({ ...l, boxes: inner }), what).toBe(false);
+      for (const b of inner) {
+        const around = outer.find((o) => o.id === b.id - (b.id % 100))!;
+        expect(holds(around.box, b.box), what).toBe(true);
+        expect(b.box.y0, what).toBeGreaterThan(around.sign.y);
+      }
+      expect(crossings({ ...l, boxes: inner }), what).toEqual([]);
+      for (const path of l.links) {
+        // In one box from end to end — or in none, which crossings of `outer` shows.
+        const around = outer.find((o) => through(path[0], path[1], o.box));
+        if (around)
+          for (const p of path) {
+            expect(inBox(p, around.box), what).toBe(true);
+            // Nor through its numeral.
+            const { sign } = around;
+            const word = { x0: sign.x, x1: sign.x + 8, y0: sign.y - 0.7 * l.size, y1: sign.y };
+            path.slice(1).forEach((q, i) => expect(through(path[i], q, word), what).toBe(false));
+          }
+        else expect(crossings({ ...l, links: [path], boxes: outer }), what).toEqual([]);
+      }
+      const all = [
+        ...l.links.flat(),
+        ...l.boxes.flatMap((b) => [
+          { x: b.box.x0, y: b.box.y0 },
+          { x: b.box.x1, y: b.box.y1 },
+        ]),
+        ...l.captions,
+      ];
+      expect(Math.min(...all.map((p) => p.x)), what).toBeGreaterThanOrEqual(x0 - 0.1);
+      expect(Math.max(...all.map((p) => p.x)), what).toBeLessThanOrEqual(x1 + 0.1);
+      expect(Math.min(...all.map((p) => p.y)), what).toBeGreaterThanOrEqual(y0 - 0.1);
+      expect(Math.max(...all.map((p) => p.y)), what).toBeLessThanOrEqual(y1 + 0.1);
     }
   });
 

@@ -26,7 +26,7 @@ your own computer: no drawing is ever sent anywhere. It shows which signs of the
 text does not contain, and exports the finished figures as one PDF with the original drawings
 untouched underneath. A **method flowchart** is added as a further sheet with a figure number of its
 own: one box per step with its Roman numeral, joined by arrows or plain lines. Say which step
-follows which, and it draws itself. Two flowcharts can share a sheet, each with its own figure number.
+follows which, and it draws itself. Sub-steps such as I.1 and I.2 stand inside the larger box of step I, as mere boxes or connected as well. Two flowcharts can share a sheet, each with its own figure number.
 
 **Several PDFs become one**: drop them together, choose the pages to keep, drag them into order and
 export. The figures can be renumbered in the new order, which glues a white label over every printed
