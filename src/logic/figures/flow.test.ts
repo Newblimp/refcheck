@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   arrange,
   caption,
+  chartFigs,
   follows,
   insertAfter,
   layoutFlow,
@@ -28,8 +29,16 @@ import type { Box, Pt } from './geometry.ts';
 const flow = (...after: (number[] | null)[]): Step[] =>
   after.map((a, i) => (a ? { id: i + 1, after: a } : { id: i + 1 }));
 const plain = (n: number) => flow(...Array<null>(n).fill(null));
-const chart = (steps: Step[], { arrows = true, figs = '3', size = 14 } = {}) =>
-  layoutFlow({ flow: { steps, arrows }, figs, ...A4 }, size);
+const sheet = (charts: Step[][], { arrows = true, figs = '3', size = 14 } = {}) =>
+  layoutFlow({ flow: { charts, arrows }, figs, ...A4 }, size);
+const chart = (steps: Step[], how = {}) => sheet([steps], how);
+/** The same steps with other ids, as the second flowchart of a sheet has them. */
+const second = (steps: Step[]): Step[] =>
+  steps.map((s) => ({
+    ...s,
+    id: s.id + 100,
+    ...(s.after ? { after: s.after.map((x) => x + 100) } : {}),
+  }));
 
 describe('numerals', () => {
   it('writes Roman numerals as they are read', () => {
@@ -62,13 +71,8 @@ describe('numerals', () => {
 
   it('carries on in a further flowchart, so that no numeral stands for two steps', () => {
     expect(signAfter([])).toBe('I');
-    const second = withSigns(plain(2), ['V', 'V.1']);
-    expect(
-      signAfter([
-        { steps: second, arrows: true },
-        { steps: plain(3), arrows: true },
-      ])
-    ).toBe('VI');
+    const other = withSigns(plain(2), ['V', 'V.1']);
+    expect(signAfter([other, plain(3)])).toBe('VI');
   });
 });
 
@@ -136,6 +140,23 @@ describe('which step follows which', () => {
 
   it('leaves the numeral a chart starts with to the next step', () => {
     expect(stepSigns(removeStep(withSigns(plain(3), ['V', 'VI', 'VII']), 1))).toEqual(['V', 'VI']);
+  });
+});
+
+describe('chartFigs', () => {
+  it('gives each flowchart its own of the numbers on the sheet', () => {
+    expect(chartFigs('3, 4', 2)).toEqual(['3', '4']);
+    expect(chartFigs('3a und 3b', 2)).toEqual(['3a', '3b']);
+    // One flowchart keeps whatever the drafter wrote.
+    expect(chartFigs('3a–3c', 1)).toEqual(['3a–3c']);
+    expect(chartFigs('3, 4, 5', 2)).toEqual(['3', '4, 5']);
+  });
+
+  it('counts on where a number is missing, past those that are taken', () => {
+    expect(chartFigs('3', 2)).toEqual(['3', '4']);
+    expect(chartFigs('3a', 2)).toEqual(['3a', '3b']);
+    expect(chartFigs('3', 2, new Set(['4', '5']))).toEqual(['3', '6']);
+    expect(chartFigs('', 2)).toEqual(['', '']);
   });
 });
 
@@ -209,10 +230,10 @@ describe('layoutFlow', () => {
 
   it('writes the figure number below, larger than the numerals', () => {
     const l = chart(plain(3), { figs: '7' });
-    expect(l.caption?.text).toBe('Fig. 7');
-    expect(l.caption?.size).toBeGreaterThan(l.size);
-    expect(l.caption?.y).toBeGreaterThan(l.boxes[2].box.y1);
-    expect(chart(plain(3), { figs: '' }).caption).toBeNull();
+    expect(l.captions.map((c) => c.text)).toEqual(['Fig. 7']);
+    expect(l.captions[0].size).toBeGreaterThan(l.size);
+    expect(l.captions[0].y).toBeGreaterThan(l.boxes[2].box.y1);
+    expect(chart(plain(3), { figs: '' }).captions).toEqual([]);
   });
 
   it('captions only with characters the embedded font has', () => {
@@ -264,6 +285,62 @@ describe('layoutFlow', () => {
         expect(p.y, what).toBeGreaterThanOrEqual(y0 - 0.1);
         expect(p.y, what).toBeLessThanOrEqual(y1 + 0.1);
       }
+    }
+  });
+
+  it('puts two short methods below each other, each with its caption', () => {
+    const l = sheet([plain(3), second(plain(4))], { figs: '3, 4' });
+    expect(l.size).toBe(14);
+    expect(l.captions.map((c) => c.text)).toEqual(['Fig. 3', 'Fig. 4']);
+    const [upper, lower] = [l.boxes.slice(0, 3), l.boxes.slice(3)];
+    expect(l.captions[0].y).toBeGreaterThan(upper[2].box.y1);
+    // Clearly nearer to its own chart than to the next.
+    expect(lower[0].box.y0 - l.captions[0].y).toBeGreaterThan(
+      2 * (l.captions[0].y - upper[2].box.y1)
+    );
+    expect(l.captions[1].y).toBeGreaterThan(lower[3].box.y1);
+  });
+
+  it('puts two long ones side by side rather than make the type smaller', () => {
+    const l = sheet([plain(9), second(plain(7))], { figs: '3, 4' });
+    expect(l.size).toBe(14);
+    const [a, b] = [l.boxes.slice(0, 9), l.boxes.slice(9)];
+    expect(Math.max(...a.map((x) => x.box.x1))).toBeLessThan(b[0].box.x0);
+    expect(b[0].box.y0).toBeCloseTo(a[0].box.y0);
+    expect(l.captions[1].x).toBeGreaterThan(l.captions[0].x);
+  });
+
+  it('never runs a line of one through the other', () => {
+    let seed = 11;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const { x0, x1, y0, y1 } = usable(A4.w, A4.h);
+    const any = () => {
+      const n = 1 + random(9);
+      return flow(
+        ...Array.from({ length: n }, (_, i) =>
+          random(3)
+            ? null
+            : Array.from({ length: random(4) }, () => 1 + random(n)).filter((x) => x !== i + 1)
+        )
+      );
+    };
+    for (let round = 0; round < 300; round++) {
+      const charts = [any(), second(any())];
+      const l = sheet(charts, { figs: '3, 4' });
+      const what = JSON.stringify(charts);
+      expect(crossings(l), what).toEqual([]);
+      expect(overlaps(l), what).toBe(false);
+      const drawn = [
+        ...l.links.flat(),
+        ...l.boxes.flatMap(({ box: b }) =>
+          [b, b].map((_, i) => (i ? { x: b.x1, y: b.y1 } : { x: b.x0, y: b.y0 }))
+        ),
+        ...l.captions,
+      ];
+      expect(Math.min(...drawn.map((p) => p.x)), what).toBeGreaterThanOrEqual(x0 - 0.1);
+      expect(Math.max(...drawn.map((p) => p.x)), what).toBeLessThanOrEqual(x1 + 0.1);
+      expect(Math.min(...drawn.map((p) => p.y)), what).toBeGreaterThanOrEqual(y0 - 0.1);
+      expect(Math.max(...drawn.map((p) => p.y)), what).toBeLessThanOrEqual(y1 + 0.1);
     }
   });
 });

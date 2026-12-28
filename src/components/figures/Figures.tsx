@@ -11,6 +11,7 @@ import { signsByFigure } from '../../logic/figures/figureRefs.ts';
 import { MIN_DIGIT_MM, digitMm } from '../../logic/figures/geometry.ts';
 import { layoutFlow, stepsInText } from '../../logic/figures/flow.ts';
 import {
+  addChart,
   addFlow,
   addLabels,
   editSteps,
@@ -18,6 +19,7 @@ import {
   isLoose,
   patchLabels,
   removeLabel,
+  removeChart,
   removeSheet,
   renumber,
   setArrows,
@@ -392,8 +394,10 @@ export function Figures(props: FiguresProps) {
     const added = sheets[sheets.length - 1];
     if (added) openSheet(added.id);
   }, [edit, openSheet, openSteps]);
-  const onSteps = (change: StepChange) =>
-    void (sheet && edit((d) => editSteps(d, sheet.id, change)));
+  const onSteps = (at: number, change: StepChange) =>
+    void (sheet && edit((d) => editSteps(d, sheet.id, at, change)));
+  const onAddChart = () => sheet && edit((d) => addChart(d, sheet.id, openSteps));
+  const onRemoveChart = (at: number) => sheet && edit((d) => removeChart(d, sheet.id, at));
   const onArrows = (arrows: boolean) => sheet && edit((d) => setArrows(d, sheet.id, arrows));
 
   // ── Distributing ──
@@ -744,6 +748,7 @@ export function Figures(props: FiguresProps) {
           key={sheet.id}
           t={t}
           flow={flow}
+          figs={sheet.figs}
           names={names}
           bad={bad}
           open={openSteps}
@@ -752,6 +757,8 @@ export function Figures(props: FiguresProps) {
           onActive={setActiveStep}
           onEdit={onSteps}
           onArrows={onArrows}
+          onAddChart={onAddChart}
+          onRemoveChart={onRemoveChart}
         />
       ) : (
         <SignPalette

@@ -7,7 +7,7 @@ import { layOutImage } from './imageSheet.ts';
 import { flowOps, invert, overlayOps, pdfString } from './overlay.ts';
 import { layoutFlow } from './flow.ts';
 import { CAP, textWidth } from './geometry.ts';
-import { addFlow, addLabels, setArrows } from './model.ts';
+import { addChart, addFlow, addLabels, setArrows } from './model.ts';
 import { docOf, labelOf } from './fixture.ts';
 import type { Raster } from './exportPdf.ts';
 import type { FigDoc } from './model.ts';
@@ -193,6 +193,22 @@ describe('exportFigures: a flowchart', () => {
       expect(x.x).toBeCloseTo(l.boxes[i].sign.x, 0);
       expect(x.y).toBeCloseTo(l.boxes[i].sign.y, 0);
     });
+  });
+
+  it('shares its page with a second one, each above its own figure number', async () => {
+    const bytes = await source([{}]);
+    const one = addFlow(await sheetsOf(bytes), ['I', 'II']);
+    const doc = addChart(one, one.sheets[1].id, ['III', 'IV']);
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([['a', bytes]]),
+      arial: null,
+      font,
+      raster: noRaster,
+    });
+    expect((await open(out.bytes)).numPages).toBe(2);
+    const text = (await textOf(out.bytes, 1)).sort((a, b) => a.y - b.y);
+    expect(text.map((x) => x.str)).toEqual(['I', 'II', 'Fig. 2', 'III', 'IV', 'Fig. 3']);
   });
 
   it('has arrowheads or plain lines, as chosen', () => {

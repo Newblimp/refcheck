@@ -295,6 +295,33 @@
 .flow-steps {
   list-style: none;
 }
+.flow-chart {
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+}
+.flow-chart:last-child {
+  border: 0;
+}
+.flow-title {
+  align-items: center;
+  display: flex;
+  font-size: 13px;
+  font-weight: 600;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.flow-title .fig-act {
+  opacity: 1;
+}
+.flow-more .file-btn {
+  white-space: normal;
+}
+.flow-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .flow-step {
   align-items: center;
   display: flex;

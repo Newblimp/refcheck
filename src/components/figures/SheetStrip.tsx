@@ -35,7 +35,7 @@ const Thumb = memo(function Thumb(p: ThumbProps) {
     () => sheet.flow && layoutFlow({ ...sheet, flow: sheet.flow }, sizeOn(sheet, p.size)),
     [sheet, p.size]
   );
-  const marks = sheet.flow?.steps.length ?? sheet.labels.length;
+  const marks = sheet.flow?.charts.flat().length ?? sheet.labels.length;
 
   useEffect(() => {
     const el = host.current;

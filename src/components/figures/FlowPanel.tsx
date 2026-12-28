@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  PER_SHEET,
+  chartFigs,
   follows,
   insertAfter,
   isRoman,
@@ -19,6 +21,8 @@ export type StepChange = (steps: Step[], newId: () => number) => Step[];
 export interface FlowPanelProps {
   t: FigStrings;
   flow: Flow;
+  /** The figure numbers of the sheet. */
+  figs: string;
   /** What the text calls a sign. */
   names: Map<string, string>;
   /** Numerals on the figures that the text does not have. */
@@ -31,19 +35,24 @@ export interface FlowPanelProps {
   focus: { id: number } | null;
   /** The step being edited, or null. */
   onActive: (id: number | null) => void;
-  onEdit: (change: StepChange) => void;
+  /** Change the steps of the flowchart with this place on the sheet. */
+  onEdit: (chart: number, change: StepChange) => void;
   onArrows: (arrows: boolean) => void;
+  /** Put a second flowchart on the sheet. */
+  onAddChart: () => void;
+  onRemoveChart: (chart: number) => void;
 }
+
+const twiceIn = (signs: string[]) => signs.filter((s, i) => signs.indexOf(s) !== i);
 
 // ── THE STEPS OF A METHOD ────────────────────────────────────────────────────
 // One row per box: its numeral, and which step it follows. Both are filled in by
 // themselves — the numerals count on, a step follows the one above it — so a plain
 // sequence takes no typing at all, and a branch or a repetition one field.
 export function FlowPanel(p: FlowPanelProps) {
-  const { t, flow, onEdit } = p;
-  const { steps } = flow;
-  const signs = stepSigns(steps);
-  const list = useRef<HTMLOListElement | null>(null);
+  const { t, flow } = p;
+  const { charts } = flow;
+  const list = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (p.focus)
@@ -52,18 +61,16 @@ export function FlowPanel(p: FlowPanelProps) {
         ?.focus();
   }, [p.focus]);
 
-  const signOf = new Map(steps.map((s, i) => [s.id, signs[i] ?? '']));
-  const before = follows(steps).map((ids) => ids.map((id) => signOf.get(id)).join(', ') || '–');
-  const add = (after: number | null) =>
-    onEdit((all, newId) => insertAfter(all, after, [{ id: newId() }]));
-
-  const unknown = signs.filter((s) => p.bad.has(s));
-  const twice = new Set(signs.filter((s, i) => signs.indexOf(s) !== i));
+  const signs = charts.map(stepSigns);
+  const unknown = [...new Set(signs.flat())].filter((s) => p.bad.has(s));
+  // The same step in both flowcharts is one step shown twice, and fine.
+  const twice = [...new Set(signs.flatMap(twiceIn))];
   const notes = [
     ...(p.crowded ? [t.flowCrowded] : []),
-    ...(twice.size ? [t.flowTwice([...twice])] : []),
+    ...(twice.length ? [t.flowTwice(twice)] : []),
     ...(unknown.length ? [t.flowUnknown(unknown)] : []),
   ];
+  const figs = chartFigs(p.figs, charts.length);
 
   return (
     <div className="fig-signs">
@@ -87,21 +94,6 @@ export function FlowPanel(p: FlowPanelProps) {
             ))}
           </div>
         </div>
-        {p.open.length > 0 && (
-          <button
-            className="file-btn"
-            title={t.flowTakeHint}
-            onClick={() =>
-              onEdit((all, newId) => {
-                const more = p.open.map((sign) => ({ id: newId(), sign }));
-                const next = insertAfter(all, null, more);
-                return withSigns(next, stepSigns(next));
-              })
-            }
-          >
-            {t.flowTake(p.open)}
-          </button>
-        )}
         {notes.length > 0 && (
           <div className="flow-notes" role="status">
             {notes.map((x) => (
@@ -110,72 +102,128 @@ export function FlowPanel(p: FlowPanelProps) {
           </div>
         )}
       </div>
-      <ol className="fig-list flow-steps" ref={list}>
-        <li className="flow-step flow-head" aria-hidden="true">
-          <span>{t.flowStep}</span>
-          <span>{t.flowAfter}</span>
-        </li>
-        {steps.map((s, i) => {
-          const sign = signs[i] ?? '';
-          const usual = !s.after;
+      <div className="fig-list" ref={list}>
+        {charts.map((steps, i) => {
+          const fig = figs[i] ? t.fig(figs[i]) : t.flowNth(i + 1);
           return (
-            <li
-              key={s.id}
-              data-row={s.id}
-              className="flow-step"
-              onFocusCapture={() => p.onActive(s.id)}
-              onBlurCapture={() => p.onActive(null)}
-            >
-              <Field
-                className={p.bad.has(sign) || twice.has(sign) ? 'flow-sign bad' : 'flow-sign'}
-                value={sign}
-                label={t.flowSign(sign)}
-                hint={t.flowSignHint}
-                valid={(v) => !v.trim() || !!asNumeral(v)}
-                onChange={(v) => onEdit((all) => setSign(all, s.id, asNumeral(v)))}
-              />
-              <Field
-                className="flow-after"
-                value={usual ? '' : (before[i] ?? '')}
-                // What it follows without anybody saying so.
-                placeholder={before[i]}
-                label={t.flowAfterAria(sign)}
-                hint={t.flowAfterHint}
-                valid={(v) => parseAfter(steps, s.id, v) !== undefined}
-                onChange={(v) =>
-                  onEdit((all) => setAfter(all, s.id, parseAfter(all, s.id, v) ?? null))
-                }
-              />
-              <span className="fig-term">{p.names.get(sign)}</span>
-              <button
-                className="fig-act"
-                title={t.flowInsert(sign)}
-                aria-label={t.flowInsert(sign)}
-                onClick={() => add(s.id)}
-              >
-                +
-              </button>
-              {steps.length > 1 && (
-                <button
-                  className="fig-act"
-                  title={t.flowRemove(sign)}
-                  aria-label={t.flowRemove(sign)}
-                  onClick={() => onEdit((all) => removeStep(all, s.id))}
-                >
-                  ×
-                </button>
+            <section key={i} className="flow-chart" aria-label={fig}>
+              {charts.length > 1 && (
+                <div className="flow-title">
+                  {fig}
+                  <button
+                    className="fig-act"
+                    title={t.flowRemoveChart(fig)}
+                    aria-label={t.flowRemoveChart(fig)}
+                    onClick={() => p.onRemoveChart(i)}
+                  >
+                    ×
+                  </button>
+                </div>
               )}
-            </li>
+              <Steps {...p} steps={steps} onEdit={(change) => p.onEdit(i, change)} />
+            </section>
           );
         })}
-        <li>
-          {/* Keeps the focus, so that Enter goes on adding. */}
-          <button className="file-btn" onClick={() => add(null)}>
-            + {t.flowAdd}
+        {charts.length < PER_SHEET && (
+          <button className="file-btn" title={t.flowSecondHint} onClick={p.onAddChart}>
+            + {t.flowSecond}
           </button>
-        </li>
-      </ol>
+        )}
+      </div>
     </div>
+  );
+}
+
+type StepsProps = Pick<FlowPanelProps, 't' | 'names' | 'bad' | 'open' | 'onActive'> & {
+  steps: Step[];
+  onEdit: (change: StepChange) => void;
+};
+
+/** The steps of one flowchart. */
+function Steps({ t, steps, names, bad, open, onActive, onEdit }: StepsProps) {
+  const signs = stepSigns(steps);
+  const twice = twiceIn(signs);
+  const signOf = new Map(steps.map((s, i) => [s.id, signs[i] ?? '']));
+  const before = follows(steps).map((ids) => ids.map((id) => signOf.get(id)).join(', ') || '–');
+  const add = (after: number | null) =>
+    onEdit((all, newId) => insertAfter(all, after, [{ id: newId() }]));
+  const take = () =>
+    onEdit((all, newId) => {
+      const more = open.map((sign) => ({ id: newId(), sign }));
+      const next = insertAfter(all, null, more);
+      return withSigns(next, stepSigns(next));
+    });
+
+  return (
+    <ol className="flow-steps">
+      <li className="flow-step flow-head" aria-hidden="true">
+        <span>{t.flowStep}</span>
+        <span>{t.flowAfter}</span>
+      </li>
+      {steps.map((s, i) => {
+        const sign = signs[i] ?? '';
+        return (
+          <li
+            key={s.id}
+            data-row={s.id}
+            className="flow-step"
+            onFocusCapture={() => onActive(s.id)}
+            onBlurCapture={() => onActive(null)}
+          >
+            <Field
+              className={bad.has(sign) || twice.includes(sign) ? 'flow-sign bad' : 'flow-sign'}
+              value={sign}
+              label={t.flowSign(sign)}
+              hint={t.flowSignHint}
+              valid={(v) => !v.trim() || !!asNumeral(v)}
+              onChange={(v) => onEdit((all) => setSign(all, s.id, asNumeral(v)))}
+            />
+            <Field
+              className="flow-after"
+              value={s.after ? (before[i] ?? '') : ''}
+              // What it follows without anybody saying so.
+              placeholder={before[i]}
+              label={t.flowAfterAria(sign)}
+              hint={t.flowAfterHint}
+              valid={(v) => parseAfter(steps, s.id, v) !== undefined}
+              onChange={(v) =>
+                onEdit((all) => setAfter(all, s.id, parseAfter(all, s.id, v) ?? null))
+              }
+            />
+            <span className="fig-term">{names.get(sign)}</span>
+            <button
+              className="fig-act"
+              title={t.flowInsert(sign)}
+              aria-label={t.flowInsert(sign)}
+              onClick={() => add(s.id)}
+            >
+              +
+            </button>
+            {steps.length > 1 && (
+              <button
+                className="fig-act"
+                title={t.flowRemove(sign)}
+                aria-label={t.flowRemove(sign)}
+                onClick={() => onEdit((all) => removeStep(all, s.id))}
+              >
+                ×
+              </button>
+            )}
+          </li>
+        );
+      })}
+      <li className="flow-more">
+        {/* Keeps the focus, so that Enter goes on adding. */}
+        <button className="file-btn" onClick={() => add(null)}>
+          + {t.flowAdd}
+        </button>
+        {open.length > 0 && (
+          <button className="file-btn" title={t.flowTakeHint} onClick={take}>
+            {t.flowTake(open)}
+          </button>
+        )}
+      </li>
+    </ol>
   );
 }
 

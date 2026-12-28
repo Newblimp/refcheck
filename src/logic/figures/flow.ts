@@ -1,5 +1,5 @@
 import { ROMAN_RE, compareSigns, isSignToken, romanToInt, signVal } from '../constants.ts';
-import { SEP } from './figureRefs.ts';
+import { SEP, figNumbers } from './figureRefs.ts';
 import { CAP, arrowHead, textWidth } from './geometry.ts';
 import { usable } from './imageSheet.ts';
 import type { SignName } from './check.ts';
@@ -21,10 +21,14 @@ export interface Step {
 }
 
 export interface Flow {
-  steps: Step[];
+  /** The flowcharts on the sheet, each the steps of one method and a figure of its own. */
+  charts: Step[][];
   /** Arrows between the boxes, or plain lines. */
   arrows: boolean;
 }
+
+/** Two short methods share a sheet; more would leave neither room to be read. */
+export const PER_SHEET = 2;
 
 // ── Numerals ─────────────────────────────────────────────────────────────────
 
@@ -77,8 +81,8 @@ export function withSigns(steps: Step[], signs: string[]): Step[] {
 
 /** Where a further flowchart carries on: one numeral must not stand for two steps
  *  of an application. */
-export function signAfter(flows: Flow[]): string {
-  const used = flows.flatMap((f) => stepSigns(f.steps)).filter(isRoman);
+export function signAfter(charts: Step[][]): string {
+  const used = charts.flatMap(stepSigns).filter(isRoman);
   const last = used.sort(compareSigns).pop();
   return last ? toRoman(Math.floor(signVal(last)) + 1) : 'I';
 }
@@ -176,6 +180,31 @@ export function removeStep(steps: Step[], id: number): Step[] {
   }, rest);
 }
 
+// ── Figure numbers ───────────────────────────────────────────────────────────
+
+/** 3 → 4, 3a → 3b. */
+const nextFig = (fig: string): string => {
+  const letter = fig.replace(/\d/g, '');
+  const n = parseInt(fig, 10);
+  return letter && letter < 'z' ? n + String.fromCharCode(letter.charCodeAt(0) + 1) : `${n + 1}`;
+};
+
+/**
+ * The figure number of each of `n` flowcharts on a sheet that says `figs`: "3, 4" is
+ * one each. Where it names too few, the numbers count on, past those `taken`.
+ */
+export function chartFigs(figs: string, n: number, taken?: Set<string>): string[] {
+  if (n < 2) return [figs];
+  const all = figNumbers(figs);
+  while (all.length && all.length < n) {
+    let next = nextFig(all[all.length - 1] ?? '');
+    while (taken?.has(next)) next = nextFig(next);
+    all.push(next);
+  }
+  const rest = all.splice(n - 1).join(', ');
+  return Array.from({ length: n }, (_, i) => all[i] ?? rest);
+}
+
 // ── Layout ───────────────────────────────────────────────────────────────────
 // The one source of what the sheet looks like, for the screen and for the PDF.
 //
@@ -200,11 +229,11 @@ export interface FlowLayout {
   /** What joins the boxes, as corner points, and the heads of the arrows. */
   links: Pt[][];
   heads: [Pt, Pt, Pt][];
-  /** "Fig. 3", larger than the numerals — 37 CFR 1.84(u)(2). */
-  caption: (Word & { size: number }) | null;
+  /** "Fig. 3" below each chart, larger than the numerals — 37 CFR 1.84(u)(2). */
+  captions: (Word & { size: number })[];
 }
 
-/** What is written below the chart: only what the embedded font has (ttf.ts). */
+/** What is written below a chart: only what the embedded font has (ttf.ts). */
 export function caption(figs: string): string {
   const text = figs
     .replace(/[–—]/g, '-')
@@ -227,6 +256,8 @@ const LANE = 1.4;
 const CAPTION = 1.3;
 const CAPTION_GAP = 2;
 const MAX_COLS = 4;
+/** Between two charts, at least: clearly more than between a chart and its caption. */
+const APART = 5;
 
 /** Where in a gap the lines run level, from the top: those leaving for the side,
  *  those coming in from it, and the ones going straight on. */
@@ -350,49 +381,86 @@ export interface FlowSheet {
   h: number;
 }
 
-/** The chart at one font size in so many columns, or null if it does not fit. */
-function lay(
-  { flow, figs, w, h }: FlowSheet,
-  a: Arrangement,
-  size: number,
-  cols: number
-): FlowLayout | null {
-  const area = usable(w, h);
-  const signs = stepSigns(flow.steps);
-  const boxW = Math.max(BOX_W, ...signs.map((s) => textWidth(s, 1) + 2 * PAD)) * size;
-  const boxH = BOX_H * size;
+/** A chart in so many columns, measured in multiples of the font size. */
+interface Chart {
+  steps: Step[];
+  signs: string[];
+  a: Arrangement;
+  name: string;
+  cols: number;
+  perCol: number;
+  boxW: number;
+  /** From one column to the next. */
+  pitch: number;
+  /** Half of a column's boxes, and how far the lines beside them reach. */
+  half: number;
+  left: number;
+  right: number;
+  /** All of it, and with a caption wider than that. */
+  wide: number;
+  span: number;
+  /** Room above the first row, where a line comes in from above. */
+  head: number;
+  /** Its height without the gaps between its rows, and how many of those there are. */
+  fixed: number;
+  gaps: number;
+}
 
+function measure(steps: Step[], a: Arrangement, figs: string, wanted: number): Chart {
+  const signs = stepSigns(steps);
   const name = caption(figs);
-  const below = name ? (CAPTION_GAP + CAPTION * CAP) * size : 0;
-  const room = area.y1 - area.y0 - below;
-  const perCol = Math.ceil(a.rows / cols);
-  const gap = Math.min(GAP * size, perCol > 1 ? (room - perCol * boxH) / (perCol - 1) : Infinity);
-  const tall = perCol * boxH + (perCol - 1) * gap;
-  if (gap < MIN_GAP * size || tall > room + 0.01) return null;
-
-  const pitch = boxW + ASIDE * size;
-  const half = (a.widest * pitch - ASIDE * size) / 2;
-  const reach = (side: 1 | -1) => {
-    const n = Math.max(0, ...a.lanes.filter((l) => l.side === side).map((l) => l.lane + 1));
-    return half + n * LANE * size;
+  const perCol = Math.ceil(a.rows / wanted);
+  const cols = Math.ceil(a.rows / perCol);
+  const boxW = Math.max(BOX_W, ...signs.map((s) => textWidth(s, 1) + 2 * PAD));
+  const pitch = boxW + ASIDE;
+  const half = (a.widest * pitch - ASIDE) / 2;
+  const reach = (side: 1 | -1) =>
+    half + LANE * Math.max(0, ...a.lanes.map((l) => (l.side === side ? l.lane + 1 : 0)));
+  const [left, right] = [reach(-1), reach(1)];
+  const wide = left + right + (cols - 1) * pitch;
+  const fromAbove = a.lanes.some(({ to, side }) => {
+    const p = a.places[to];
+    return p?.row === 0 && !(side > 0 ? p.last : p.first);
+  });
+  const head = fromAbove ? GAP * (1 - IN) : 0;
+  return {
+    ...{ steps, signs, a, name, cols, perCol, boxW, pitch, half, left, right, wide, head },
+    span: Math.max(wide, textWidth(name, CAPTION)),
+    fixed: head + perCol * BOX_H + (name ? CAPTION_GAP + CAPTION * CAP : 0),
+    gaps: perCol - 1,
   };
-  const wide = reach(-1) + reach(1) + (cols - 1) * pitch;
-  if (wide > area.x1 - area.x0 + 0.01) return null;
+}
 
-  const midX = (area.x0 + area.x1) / 2;
-  const top = area.y0 + (room - tall) / 2;
+type Extent = [number, number];
+
+/** Draw a chart from `y` down, in the middle between `x0` and `x1`. */
+function draw(
+  c: Chart,
+  arrows: boolean,
+  size: number,
+  gap: number,
+  y: number,
+  [x0, x1]: Extent
+): Omit<FlowLayout, 'size'> {
+  const { a, perCol } = c;
+  const boxW = c.boxW * size;
+  const boxH = BOX_H * size;
+  const pitch = c.pitch * size;
+  const half = c.half * size;
+  const top = y + c.head * size;
+  const midX = (x0 + x1) / 2;
   // Room for a line on one side only must not push the boxes off the middle, unless
   // there is no other way.
   const left = Math.min(
-    Math.max(midX - half - ((cols - 1) * pitch) / 2, area.x0 + reach(-1) - half),
-    area.x1 - wide + reach(-1) - half
+    Math.max(midX - half - ((c.cols - 1) * pitch) / 2, x0 + c.left * size - half),
+    x1 - (c.wide - c.left) * size - half
   );
-  const boxes = flow.steps.map((s, i): FlowBox => {
+  const boxes = c.steps.map((s, i): FlowBox => {
     const p = a.places[i] ?? { row: 0, x: 0 };
     const col = Math.floor(p.row / perCol);
     const cx = left + half + (p.x + col) * pitch;
     const y0 = top + (p.row % perCol) * (boxH + gap);
-    const text = signs[i] ?? '';
+    const text = c.signs[i] ?? '';
     return {
       id: s.id,
       box: { x0: cx - boxW / 2, y0, x1: cx + boxW / 2, y1: y0 + boxH },
@@ -468,7 +536,7 @@ function lay(
   }
 
   const heads: [Pt, Pt, Pt][] = [];
-  if (flow.arrows)
+  if (arrows)
     for (const path of paths) {
       const [from, tip] = path.slice(-2) as [Pt, Pt];
       const head = arrowHead(from, tip, size, Infinity);
@@ -481,33 +549,113 @@ function lay(
     }
 
   const big = size * CAPTION;
-  return {
-    size,
-    boxes,
-    links: paths,
-    heads,
-    caption: name
-      ? {
-          text: name,
-          size: big,
-          x: midX - textWidth(name, big) / 2,
-          y: top + tall + CAPTION_GAP * size + big * CAP,
-        }
-      : null,
+  const bottom = top + perCol * boxH + (perCol - 1) * gap;
+  const below = {
+    text: c.name,
+    size: big,
+    x: midX - textWidth(c.name, big) / 2,
+    y: bottom + CAPTION_GAP * size + big * CAP,
   };
+  return { boxes, links: paths, heads, captions: c.name ? [below] : [] };
+}
+
+/** Divide what is between `from` and `to` among charts that need so much each: what
+ *  is left over goes to all alike. */
+function share([from, to]: Extent, needs: number[], apart: number): Extent[] {
+  const sum = needs.reduce((a, b) => a + b, 0) + (needs.length - 1) * apart;
+  const spare = Math.max(0, to - from - sum) / needs.length;
+  let at = from;
+  return needs.map((need) => {
+    const own: Extent = [at, at + need + spare];
+    at = own[1] + apart;
+    return own;
+  });
+}
+
+/** One way to put the charts of a sheet: in so many columns each, below each other or
+ *  side by side, with the largest type and the widest gaps that allows. */
+interface Way {
+  charts: Chart[];
+  beside: boolean;
+  size: number;
+  /** In multiples of the size. */
+  gap: number;
+}
+
+function fit(charts: Chart[], beside: boolean, w: number, h: number, size: number): Way {
+  const sum = (of: (c: Chart) => number) => charts.reduce((n, c) => n + of(c), 0);
+  const between = (charts.length - 1) * APART;
+  const wide = beside ? sum((c) => c.span) + between : Math.max(...charts.map((c) => c.span));
+  // What stands on top of each other shares the height; what stands side by side has
+  // all of it each.
+  const piles = beside
+    ? charts.map((c) => ({ fixed: c.fixed, gaps: c.gaps }))
+    : [{ fixed: sum((c) => c.fixed) + between, gaps: sum((c) => c.gaps) }];
+  const own = Math.min(size, w / wide, ...piles.map((p) => h / (p.fixed + p.gaps * MIN_GAP)));
+  const gap = Math.min(GAP, ...piles.map((p) => (p.gaps ? (h / own - p.fixed) / p.gaps : GAP)));
+  return { charts, beside, size: own, gap };
+}
+
+/** Whether `a` is the better way: larger type, then fewer columns, then wider gaps. */
+function better(a: Way, b: Way): boolean {
+  const cols = (x: Way) => x.charts.reduce((n, c) => n + c.cols, 0);
+  const by = [a.size - b.size, cols(b) - cols(a), a.gap - b.gap];
+  return (by.find((d) => Math.abs(d) > 1e-6) ?? 0) > 0;
 }
 
 /**
- * Lay a flowchart out at `size`. A plain sequence too long for the sheet goes on in
- * another column. Where that does not help the type gets smaller, which the size
- * control then warns about.
+ * Lay the flowcharts of a sheet out at `size`. Two of them stand below each other or,
+ * where that leaves more room, side by side. A plain sequence too long for the sheet
+ * goes on in another column. Where nothing of that helps the type gets as small as it
+ * must, which the size control then warns about.
  */
-export function layoutFlow(sheet: FlowSheet, size: number): FlowLayout {
-  const a = arrange(sheet.flow.steps);
-  const max = a.widest > 1 || a.lanes.length ? 1 : MAX_COLS;
-  for (let s = size; ; s *= 0.95)
-    for (let cols = 1; cols <= max; cols++) {
-      const found = lay(sheet, a, s, cols);
-      if (found) return found;
-    }
+export function layoutFlow({ flow, figs, w, h }: FlowSheet, size: number): FlowLayout {
+  const area = usable(w, h);
+  const { length } = flow.charts;
+  const names = chartFigs(figs, length);
+  // Every way to choose the columns of each chart.
+  const choices = flow.charts.reduce<Chart[][]>(
+    (all, steps, i) => {
+      const a = arrange(steps);
+      const max = a.widest > 1 || a.lanes.length ? 1 : Math.min(MAX_COLS, a.rows);
+      const own = Array.from({ length: max }, (_, n) => measure(steps, a, names[i] ?? '', n + 1));
+      return all.flatMap((before) => own.map((c) => [...before, c]));
+    },
+    [[]]
+  );
+  const ways = choices.flatMap((charts) =>
+    (length > 1 ? [false, true] : [false]).map((beside) =>
+      fit(charts, beside, area.x1 - area.x0, area.y1 - area.y0, size)
+    )
+  );
+  const way = ways.reduce((best, x) => (better(x, best) ? x : best));
+
+  const { charts, beside, size: own } = way;
+  const gap = way.gap * own;
+  const tall = charts.map((c) => c.fixed * own + c.gaps * gap);
+  const [wideX, tallY]: [Extent, Extent] = [
+    [area.x0, area.x1],
+    [area.y0, area.y1],
+  ];
+  const xs = beside
+    ? share(
+        wideX,
+        charts.map((c) => c.span * own),
+        APART * own
+      )
+    : charts.map(() => wideX);
+  // Side by side they start at one height.
+  const ys = beside ? charts.map(() => tallY) : share(tallY, tall, APART * own);
+  const drawn = charts.map((c, i) => {
+    const [y0, y1] = ys[i] ?? tallY;
+    const need = beside ? Math.max(...tall) : (tall[i] ?? 0);
+    return draw(c, flow.arrows, own, gap, y0 + (y1 - y0 - need) / 2, xs[i] ?? wideX);
+  });
+  return {
+    size: own,
+    boxes: drawn.flatMap((d) => d.boxes),
+    links: drawn.flatMap((d) => d.links),
+    heads: drawn.flatMap((d) => d.heads),
+    captions: drawn.flatMap((d) => d.captions),
+  };
 }

@@ -104,11 +104,12 @@ export function checkFigures(text: TextSigns, doc: FigDoc): FigureCheck {
   for (const sheet of doc.sheets) {
     const here = new Map<string, Placement>();
     loose += sheet.labels.filter(isLoose).length;
-    const steps = sheet.flow?.steps ?? [];
-    const signs = stepSigns(steps);
     const marks = [
       ...sheet.labels,
-      ...steps.map((s, i) => ({ id: s.id, sign: signs[i] ?? '', term: '' })),
+      ...(sheet.flow?.charts ?? []).flatMap((steps) => {
+        const signs = stepSigns(steps);
+        return steps.map((s, i) => ({ id: s.id, sign: signs[i] ?? '', term: '' }));
+      }),
     ];
     for (const l of marks) {
       if (l.term && !terms.has(l.sign)) terms.set(l.sign, l.term);

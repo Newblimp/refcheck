@@ -61,7 +61,7 @@ export function overlayOps(
   return out.join('\n');
 }
 
-/** The boxes, joins, numerals and caption of a flowchart, on a sheet of its own. */
+/** The boxes, joins, numerals and captions of the flowcharts on a sheet. */
 export function flowOps(l: FlowLayout, matrix: number[], font: string): string {
   const out = [
     'q',
@@ -77,7 +77,7 @@ export function flowOps(l: FlowLayout, matrix: number[], font: string): string {
   for (const [p, a, b] of l.heads) out.push(`${at(p)} m ${at(a)} l ${at(b)} l h f`);
   const word = (w: Word) => `1 0 0 -1 ${at(w)} Tm ${pdfString(w.text)} Tj`;
   out.push('BT', `/${font} ${n(l.size)} Tf`, ...l.boxes.map((b) => word(b.sign)));
-  if (l.caption) out.push(`/${font} ${n(l.caption.size)} Tf`, word(l.caption));
+  for (const c of l.captions) out.push(`/${font} ${n(c.size)} Tf`, word(c));
   out.push('ET', 'Q');
   return out.join('\n');
 }

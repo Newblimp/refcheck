@@ -11,7 +11,7 @@ export interface FlowViewProps {
   active?: number | null;
 }
 
-/** A flowchart, from the same layout as its page in the PDF (overlay.ts). */
+/** The flowcharts of a sheet, from the same layout as its page in the PDF (overlay.ts). */
 export const FlowView = memo(function FlowView({ layout: l, active }: FlowViewProps) {
   const word = (w: Word) => (
     <text x={w.x} y={w.y}>
@@ -31,7 +31,11 @@ export const FlowView = memo(function FlowView({ layout: l, active }: FlowViewPr
       {l.heads.map((head, i) => (
         <polygon key={i} points={head.map(at).join(' ')} />
       ))}
-      {l.caption && <g fontSize={l.caption.size}>{word(l.caption)}</g>}
+      {l.captions.map((c, i) => (
+        <g key={i} fontSize={c.size}>
+          {word(c)}
+        </g>
+      ))}
     </g>
   );
 });

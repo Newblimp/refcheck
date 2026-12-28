@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { checkFigures, nextInQueue, sheetQueue, textSigns } from './check.ts';
 import { signsByFigure } from './figureRefs.ts';
-import { addFlow, addLabels, toggleSkip } from './model.ts';
+import { addChart, addFlow, addLabels, toggleSkip } from './model.ts';
 import { docOf, labelOf } from './fixture.ts';
 import { extractData } from '../extract.ts';
 
@@ -114,6 +114,16 @@ describe('a flowchart', () => {
     expect(signs(c.placed)).toEqual(['I', 'II']);
     expect(signs(c.unknown)).toEqual(['III']);
     expect(c.loose).toBe(0);
+  });
+
+  it('counts with the other one on its sheet', () => {
+    const doc = addFlow(docOf({}), ['I']);
+    const both = addChart(doc, doc.sheets[1].id, ['I', 'II']);
+    const c = checkFigures(t, both);
+    expect(c.placed).toMatchObject([
+      { sign: 'I', on: [{ sheet: 2, count: 2 }] },
+      { sign: 'II', on: [{ sheet: 2, count: 1 }] },
+    ]);
   });
 
   it('asks for nothing to be placed on it', () => {

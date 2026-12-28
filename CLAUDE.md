@@ -207,7 +207,7 @@ src/
 | `checkFigures()` / `sheetQueue()` / `signsByFigure()`                | `logic/figures/check.ts`, `figureRefs.ts`             | Missing/unknown signs; what a sheet still needs; which figure a sign is described with          |
 | `readSheet()` / `readCaption()` / `settle()`                         | `logic/figures/readSheet.ts`, `captions.ts`           | A scan → figure numbers and signs; a caption as a pen left it; readings settled by neighbours   |
 | `applyReading()` / `amend()`                                         | `logic/figures/model.ts`                              | Taking a reading in; changing every undo state at once                                          |
-| `layoutFlow()` / `stepsInText()` / `parseAfter()`                    | `logic/figures/flow.ts`                               | A flowchart as boxes and lines; the text's steps; "I, IV" → the steps followed                  |
+| `layoutFlow()` / `stepsInText()` / `parseAfter()`                    | `logic/figures/flow.ts`                               | A sheet's flowcharts as boxes and lines; the text's steps; "I, IV" → the steps followed         |
 | `exportFigures()`                                                    | `logic/figures/exportPdf.ts`                          | The figures with their labels as one PDF                                                        |
 | `spawnBee()` / `stepBee()` / `beeGone()` / `countBees()`             | `logic/beeFlight.ts`, `beeCount.ts`                   | The easter egg                                                                                  |
 
@@ -423,9 +423,14 @@ unmounted (caret, scroll and undo survive), and the editor stays mounted behind 
   from counting on and from "the one above"), so a sequence takes no typing, and a branch, a
   merge or a loop one field. A new chart starts with the Roman numerals of the text that are on no
   figure yet (`stepsInText`, "step IV" included), else with three that carry on from the last chart
+- **Two flowcharts can share a sheet** (`Flow.charts`, `PER_SHEET`), each with its own steps and its own
+  figure number out of the sheet's `figs` ("3, 4"; `chartFigs` counts on where one is missing).
+  Arrows or lines is one choice per sheet. They stand below each other or, where that leaves more room,
+  side by side: `layoutFlow` tries every way and takes the largest type, then the fewest
+  columns, then the widest gaps
 - `layoutFlow` is the one layout, for screen, thumbnail and PDF. Steps stand in rows; a line that skips
   a row passes the chart on the right, one that leads back up on the left, so **no line runs through
-  a box** (a test draws 300 random flows). Lines share a level stretch only where that still
+  a box** (a test draws 300 random flows, and 300 random pairs). Lines share a level stretch only where that still
   says who goes where (`isSquare`). A long sequence wraps into columns before the type shrinks; the size
   control then shows the size really drawn, and warns below 3.2 mm
 - A flowchart always has a figure number, as its caption is ours to write; drawings added after a
@@ -767,7 +772,7 @@ file and one for the document.
 
 `npm run budget` (CI, after the build) measures gzipped transfer: **critical path 43.3 KB /
 50 KB** (index.html with inline CSS 5.9, entry chunk 29.8, vendor 7.4), **precached shell
-106.3 KB / 110 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
+107.6 KB / 110 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
 102 + its worker 394, pdf-lib 172). Ceilings, not targets.
 
 The PDF libraries are precached too (offline import and export must work) but in the
@@ -825,7 +830,7 @@ Native ES modules: run through the dev/preview server, not from disk.
 
 ## Testing
 
-`npm test` runs **1093 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
+`npm test` runs **1104 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
 runs under `jsdom` (`environmentMatchGlobs` in `vite.config.ts`; `src/test/setup.ts` adds
 jest-dom and `matchMedia`/`clipboard` stubs). `build/` is included, so the plugins are
 tested too.

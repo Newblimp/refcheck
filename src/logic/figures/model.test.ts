@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  addChart,
   addFlow,
   addLabels,
   addSheets,
@@ -10,6 +11,7 @@ import {
   isLoose,
   patchLabels,
   redo,
+  removeChart,
   removeLabel,
   removeSheet,
   renumber,
@@ -143,14 +145,14 @@ describe('figure numbers', () => {
 });
 
 describe('flowcharts', () => {
-  const steps = (d: FigDoc, i: number) => stepSigns(d.sheets[i].flow!.steps);
+  const steps = (d: FigDoc, i: number, c = 0) => stepSigns(d.sheets[i].flow!.charts[c]);
 
   it('come last, on A4, with the next figure number', () => {
     const d = addFlow(docOf({ figs: '1' }, { figs: '2a, 2b' }), ['I', 'II', 'IV']);
     expect(figs(d)).toEqual(['1', '2a, 2b', '3']);
     expect(d.sheets[2]).toMatchObject({ w: 595.28, h: 841.89, src: '', labels: [] });
     expect(steps(d, 2)).toEqual(['I', 'II', 'IV']);
-    const ids = d.sheets.flatMap((s) => [s.id, ...(s.flow?.steps ?? []).map((x) => x.id)]);
+    const ids = d.sheets.flatMap((s) => [s.id, ...(s.flow?.charts.flat() ?? []).map((x) => x.id)]);
     expect(new Set(ids).size).toBe(ids.length);
     expect(Math.max(...ids)).toBe(d.seq);
   });
@@ -180,16 +182,55 @@ describe('flowcharts', () => {
 
   it('take new steps with ids of their own', () => {
     let d = addFlow(docOf({}), []);
-    d = editSteps(d, d.sheets[1].id, (all, newId) => insertAfter(all, null, [{ id: newId() }]));
+    d = editSteps(d, d.sheets[1].id, 0, (all, newId) => insertAfter(all, null, [{ id: newId() }]));
     expect(steps(d, 1)).toEqual(['I', 'II', 'III', 'IV']);
-    expect(d.sheets[1].flow?.steps[3].id).toBe(d.seq);
+    expect(d.sheets[1].flow?.charts[0][3].id).toBe(d.seq);
     // A sheet without steps has none to edit.
-    expect(editSteps(d, 1, () => []).sheets[0].flow).toBeUndefined();
+    expect(editSteps(d, 1, 0, () => []).sheets[0].flow).toBeUndefined();
   });
 
   it('follow a numeral that changes in the text, the other steps staying what they are', () => {
     const d = renumber(addFlow(docOf({}), ['I', 'II', 'III']), 'II', 'IX', '');
     expect(steps(d, 1)).toEqual(['I', 'IX', 'III']);
+  });
+
+  it('share a sheet, each with a number, and the sheets behind count on from there', () => {
+    let d = addFlow(addFlow(docOf({ figs: '1' }), []), []);
+    const id = d.sheets[1].id;
+    d = addChart(d, id, []);
+    expect(figs(d)).toEqual(['1', '2, 3', '4']);
+    expect(steps(d, 1)).toEqual(['I', 'II', 'III']);
+    expect(steps(d, 1, 1)).toEqual(['VII', 'VIII', 'IX']);
+    const ids = d.sheets.flatMap((s) => [s.id, ...(s.flow?.charts.flat() ?? []).map((x) => x.id)]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(Math.max(...ids)).toBe(d.seq);
+    // Editing one leaves the other alone.
+    const e = editSteps(d, id, 1, (all) => all.slice(0, 1));
+    expect(e.sheets[1].flow?.charts[0]).toBe(d.sheets[1].flow?.charts[0]);
+    expect(steps(e, 1, 1)).toEqual(['VII']);
+    expect(figs(removeChart(d, id, 0))).toEqual(['1', '2', '3']);
+    expect(steps(removeChart(d, id, 0), 1)).toEqual(['VII', 'VIII', 'IX']);
+  });
+
+  it('share a sheet numbered by hand', () => {
+    let d = addFlow(docOf({ figs: '1' }, { figs: '8' }), []);
+    const id = d.sheets[2].id;
+    // 8 is another drawing.
+    d = addChart(setFigs(d, id, '7'), id, []);
+    expect(figs(d)[2]).toBe('7, 9');
+    expect(figs(removeChart(d, id, 0))[2]).toBe('9');
+    expect(figs(setFigs(d, id, '5a'))[2]).toBe('5a, 5b');
+    expect(figs(setFigs(d, id, '5-6'))[2]).toBe('5, 6');
+  });
+
+  it('follow a renumbered step in both charts of a sheet', () => {
+    let d = addFlow(docOf(), ['I', 'II']);
+    d = addChart(d, d.sheets[0].id, ['II', 'III']);
+    d = renumber(d, 'II', 'V', '');
+    expect([steps(d, 0), steps(d, 0, 1)]).toEqual([
+      ['I', 'V'],
+      ['V', 'III'],
+    ]);
   });
 });
 

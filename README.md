@@ -26,7 +26,7 @@ your own computer: no drawing is ever sent anywhere. It shows which signs of the
 text does not contain, and exports the finished figures as one PDF with the original drawings
 untouched underneath. A **method flowchart** is added as a further sheet with a figure number of its
 own: one box per step with its Roman numeral, joined by arrows or plain lines. Say which step
-follows which, and it draws itself.
+follows which, and it draws itself. Two flowcharts can share a sheet, each with its own figure number.
 
 ## Live app
 

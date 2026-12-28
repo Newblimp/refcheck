@@ -703,13 +703,34 @@ describe('Figures: a method flowchart', () => {
     expect(onSheet()).toEqual([]);
   });
 
+  it('puts a second one on the same sheet, and takes either off again', async () => {
+    await setup(method);
+    add();
+    fireEvent.click(screen.getByText('+ Second flowchart on this sheet'));
+    expect(document.querySelectorAll('.fig-thumb')).toHaveLength(3);
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'IV', 'V', 'VI', 'Fig. 3', 'Fig. 4']);
+    expect(q<HTMLInputElement>(document, '.fig-name input').value).toBe('3, 4');
+    // Two is as many as fit.
+    expect(screen.queryByText('+ Second flowchart on this sheet')).toBeNull();
+    // Each is described by itself.
+    const lower = within(screen.getByRole('region', { name: 'Fig. 4' }));
+    fireEvent.click(lower.getByText('+ Step'));
+    enter(lower.getByLabelText('Step VII follows'), 'V');
+    expect(inFlow().slice(0, 7)).toEqual(['I', 'II', 'III', 'IV', 'V', 'VI', 'VII']);
+    expect(heads()).toBe(5);
+    fireEvent.click(screen.getByLabelText('Remove Fig. 3 from this sheet'));
+    expect(inFlow()).toEqual(['IV', 'V', 'VI', 'VII', 'Fig. 3']);
+    key('z', { ctrlKey: true });
+    expect(inFlow()).toHaveLength(9);
+  });
+
   it('can be the only figure, and is exported', async () => {
     await setup({ ...method, incoming: null });
     fireEvent.click(await screen.findByText('or start with a method flowchart'));
     expect(inFlow()).toEqual(['I', 'II', 'III', 'Fig. 1']);
     key('s', { ctrlKey: true });
     await waitFor(() => expect(exportFigures).toHaveBeenCalled());
-    expect(exportFigures.mock.calls[0][0].doc.sheets[0].flow?.steps).toHaveLength(3);
+    expect(exportFigures.mock.calls[0][0].doc.sheets[0].flow?.charts[0]).toHaveLength(3);
     expect(store.saveDoc).toHaveBeenCalled();
   });
 });
