@@ -6,6 +6,7 @@
 
 import { xmlText } from './xmlText.ts';
 import { textEdits } from './textDiff.ts';
+import { docxXmlToParagraphs } from './read.ts';
 import type { Para, TextPiece } from './read.ts';
 
 /** One replacement in a string, by offsets into the original. */
@@ -134,19 +135,87 @@ export function editParagraph(para: Para, text: string, pPrXml = para.src.pPrXml
   return applyCuts(xml, cuts);
 }
 
+// A section break. A tracked change to one holds another, hence the greedy match.
+const SECT_RE = /<w:sectPr\b(?:[^>]*\/>|[\s\S]*<\/w:sectPr>)/;
+const PAGE_RE = /<w:br\b[^>]*\bw:type="(?:page|column)"/;
+
+/** Does some markup hold a page or column break? */
+export const endsPage = (xml: string): boolean => PAGE_RE.test(xml);
+
+/** A paragraph and the breaks it ends with, taken apart. */
+export interface EndBreaks {
+  /** The paragraph without them. */
+  para: Para;
+  /** The breaks behind its text, each in a run of its own. */
+  runs: string;
+  /** The section break in its properties. */
+  sectPr: string;
+}
+
+/**
+ * Take the breaks off the end of a paragraph, so that what is added in front of them
+ * can take them over; null when there are none.
+ */
+export function endBreaks(para: Para): EndBreaks | null {
+  const { xml, pieces, pPrXml } = para.src;
+  let end = pieces.length;
+  while (end > 0 && !pieces[end - 1]?.text.trim()) end--;
+  const breaks = pieces.slice(end);
+  const sectPr = sectionBreakIn(pPrXml);
+  if (!sectPr && !breaks.some((p) => p.text === '\n')) return null;
+
+  const cuts = breaks.map((p) => ({ from: p.start, to: p.end, text: '' }));
+  const at = xml.indexOf(sectPr);
+  if (sectPr) cuts.unshift({ from: at, to: at + sectPr.length, text: '' });
+  const [without] = docxXmlToParagraphs(applyCuts(xml, cuts));
+  if (!without) return null;
+  const length = breaks.reduce((n, p) => n + p.text.length, 0);
+  const { xmlStart, xmlEnd, before, after, synthesizedPrefix } = para.src;
+  return {
+    para: {
+      ...para,
+      text: para.text.slice(0, para.text.length - length),
+      src: { ...without.src, xmlStart, xmlEnd, before, after, synthesizedPrefix },
+    },
+    runs: breaks.map((p) => `<w:r>${p.rPrXml}${xml.slice(p.start, p.end)}</w:r>`).join(''),
+    sectPr,
+  };
+}
+
 // What must not be in the file twice: ids Word anchors comments and revisions to
 // (`w14:paraId`), a section break, and the marks of a tracked change, which would
 // have the new paragraph deleted along with the old one.
 const ONCE_ATTR_RE = /\s+w14:(?:paraId|textId)="[^"]*"/g;
 const ONCE_RE =
-  /<w:(sectPr|pPrChange|rPrChange)\b[^>]*?(?:\/>|>[\s\S]*?<\/w:\1>)|<w:(?:ins|del|moveFrom|moveTo)\b[^>]*\/>/g;
+  /<w:(pPrChange|rPrChange)\b[^>]*?(?:\/>|>[\s\S]*?<\/w:\1>)|<w:(?:ins|del|moveFrom|moveTo)\b[^>]*\/>/g;
+
+/** The section break in some paragraph properties, or ''. */
+export const sectionBreakIn = (pPrXml: string): string => SECT_RE.exec(pPrXml)?.[0] ?? '';
+
+/**
+ * The properties of one paragraph for the use of another, which may have a section
+ * break of its own.
+ */
+export function copiedProps(pPrXml: string, sectPr = ''): string {
+  const props = pPrXml.replace(SECT_RE, '').replace(ONCE_RE, '');
+  if (!sectPr) return props;
+  // It is the last of the properties, now that no tracked change follows.
+  const open = props.endsWith('</w:pPr>') ? props.slice(0, -'</w:pPr>'.length) : '<w:pPr>';
+  return `${open}${sectPr}</w:pPr>`;
+}
 
 /**
  * A new paragraph formatted like `para`.
  * @param from Where its text was before, if it was part of a paragraph: the second
  *   half of a split one keeps its italics
+ * @param end Breaks it takes over from the paragraph in front of it
  */
-export function newParagraph(para: Para, text: string, from?: Para): string {
+export function newParagraph(
+  para: Para,
+  text: string,
+  from?: Para,
+  end?: Pick<EndBreaks, 'runs' | 'sectPr'> | null
+): string {
   const { pAttrs, pPrXml } = para.src;
   let runs = '';
   let at = from && text.trim() ? fileText(from).indexOf(text) : -1;
@@ -159,7 +228,9 @@ export function newParagraph(para: Para, text: string, from?: Para): string {
       at = Math.max(0, at - piece.text.length);
     }
   } else runs = runFor(text, bodyFormat(para));
-  return `<w:p${pAttrs.replace(ONCE_ATTR_RE, '')}>${(pPrXml + runs).replace(ONCE_RE, '')}</w:p>`;
+  const props = copiedProps(pPrXml, end?.sectPr);
+  const open = `<w:p${pAttrs.replace(ONCE_ATTR_RE, '')}>`;
+  return `${open}${props}${runs.replace(ONCE_RE, '')}${end?.runs ?? ''}</w:p>`;
 }
 
 // Deleting text must not delete these: the buffer shows no trace of them.

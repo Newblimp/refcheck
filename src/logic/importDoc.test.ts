@@ -166,7 +166,8 @@ describe('exportPatentDoc — the reference list', () => {
     expect(out.verified).toBe(true);
   });
 
-  it('refuses when the list cannot be told apart from the description', () => {
+  it('writes a list back that stands before the claims, with no description heading', () => {
+    // Such a description is everything in front of the claims, but for the list.
     const body = [
       para('The device 10 comprises a housing 12.'),
       H('LIST OF REFERENCE SIGNS'),
@@ -174,10 +175,10 @@ describe('exportPatentDoc — the reference list', () => {
       H('CLAIMS'),
       para('1. A device (10).'),
     ].join('');
-    const { out, again } = roundTrip(body);
-    expect(out.refList).toBe('ambiguous');
-    // The original list survives untouched rather than being half-rewritten.
-    expect(again.signList).toBe('10 device');
+    const { imported, out, again } = roundTrip(body);
+    expect(imported.split.description).toBe('The device 10 comprises a housing 12.');
+    expect(out).toMatchObject({ refList: 'written', verified: true });
+    expect(again.signList).toBe(EDITED);
   });
 
   it('refuses a table-based list, leaving the table intact', () => {

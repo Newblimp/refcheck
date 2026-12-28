@@ -3,7 +3,8 @@ import { unzipSync } from 'fflate';
 import { planEdits, writeDocx, createDocx, documentXmlOf } from './write.ts';
 import { readDocx, docxXmlToParagraphs } from './read.ts';
 import { splitPatentDoc } from '../docSplit.ts';
-import { para, makeDocx, DE_BODY, EN_BODY } from './fixture.ts';
+import { exportPatentDoc, importPatentDoc } from '../importDoc.ts';
+import { para, makeDocx, xmlFault, DE_BODY, EN_BODY } from './fixture.ts';
 
 const load = (body: string) => {
   const doc = readDocx(makeDocx(body));
@@ -336,13 +337,13 @@ describe('exported claims keep the source numbering style', () => {
   });
 
   it('leaves a lead-in line out of the list — it is not a claim', () => {
-    // "What is claimed is:" opens with no claim number, so it must stay a plain
-    // paragraph; joining the list would give it a claim number of its own.
+    // It opens with no claim number, so it must stay a plain paragraph; joining
+    // the list would give it a claim number of its own.
     const cs = claimsOf(
-      section(para('What is claimed is:'), num('A device (1).')),
-      `What is claimed is:\n${NEW}`
+      section(para('As amended on 3 May.'), num('A device (1).')),
+      `As amended on 3 May.\n${NEW}`
     );
-    expect(cs[0]).toEqual({ list: false, text: 'What is claimed is:' });
+    expect(cs[0]).toEqual({ list: false, text: 'As amended on 3 May.' });
     expect(cs.slice(1).every((c) => c.list)).toBe(true);
   });
 
@@ -390,5 +391,64 @@ describe('createDocx', () => {
   it('produces a file the reader accepts', () => {
     const doc = readDocx(createDocx([{ text: 'x 10' }]));
     expect(doc.paragraphs.map((p) => p.text)).toEqual(['x 10']);
+  });
+});
+
+describe('what is added at the edge of a section', () => {
+  const H = (t: string) => para(t, { style: 'Heading1' });
+  const table = (...cells: string[]) =>
+    `<w:tbl>${cells.map((c) => `<w:tr><w:tc>${c}</w:tc></w:tr>`).join('')}</w:tbl>`;
+  const PAGE = '<w:r><w:br w:type="page"/></w:r>';
+  const SECT = '<w:sectPr><w:type w:val="nextPage"/></w:sectPr>';
+  /** Export the claims with the text changed; the markup of the claims section. */
+  const write = (claims: string, change: (text: string) => string): string => {
+    const imported = importPatentDoc(makeDocx(H('Claims') + claims + H('Abstract')));
+    const text = change(imported.split.claims);
+    const out = exportPatentDoc(imported, { description: '', claims: text, refList: '' });
+    expect(out).toMatchObject({ verified: true, diffs: [] });
+    const xml = documentXmlOf(out.bytes);
+    expect(xmlFault(xml)).toBe('');
+    return xml.slice(xml.indexOf(H('Claims')) + H('Claims').length, xml.indexOf(H('Abstract')));
+  };
+
+  it('stands behind or in front of a table, not in its cells', () => {
+    const cells = table(para('1. One.'), para('2. Two.'));
+    expect(write(cells, (t) => `${t}\n3. Three.`)).toBe(cells + para('3. Three.'));
+    expect(write(cells, (t) => `0. None.\n${t}`)).toBe(para('0. None.') + cells);
+  });
+
+  it('stays in the cell when it was part of its text', () => {
+    const split = (t: string) => t.replace('housing', '\nhousing').replace('cover', 'cover\n');
+    const xml = write(table(para('1. A housing and a cover on it.')), split);
+    expect(xml).toMatch(/^<w:tbl>.*<\/w:tbl>$/);
+    expect(xml.match(/<w:p>/g)).toHaveLength(3);
+  });
+
+  it('stands in front of a page break the section ends with', () => {
+    const last = (end: string, text = '1. One.') =>
+      `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r>${end}</w:p>`;
+    const xml = write(last(PAGE), (t) => `${t}\n2. Two.`);
+    expect(xml.replace('<w:r></w:r>', '')).toBe(last('') + last(PAGE, '2. Two.'));
+  });
+
+  it('stands in front of a section break, and a tracked change of it is not copied', () => {
+    const tracked = `<w:sectPr><w:type w:val="nextPage"/><w:sectPrChange w:id="1">${SECT}</w:sectPrChange></w:sectPr>`;
+    for (const sect of [SECT, tracked]) {
+      const xml = write(
+        `<w:p><w:pPr><w:jc w:val="both"/>${sect}</w:pPr><w:r><w:t>1. One.</w:t></w:r></w:p>`,
+        (t) => `${t}\n2. Two.`
+      );
+      expect(xml.split(sect)).toHaveLength(2);
+      expect(xml.indexOf(sect)).toBeGreaterThan(xml.indexOf('1. One.'));
+      expect(xml.indexOf(sect)).toBeLessThan(xml.indexOf('2. Two.'));
+      expect(xml.split('<w:jc w:val="both"/>')).toHaveLength(3);
+    }
+  });
+
+  it('is not needed for a page break to outlive the paragraph it ends', () => {
+    const last = `<w:p><w:r><w:t>2. Two.</w:t></w:r>${PAGE}</w:p>`;
+    const xml = write(para('1. One.') + last, (t) => t.replace('\n2. Two.', ''));
+    expect(xml).toContain('w:type="page"');
+    expect(xml).not.toContain('Two.');
   });
 });

@@ -45,6 +45,10 @@ export interface ParaSrc {
   xmlStart: number;
   /** Offset just past `</w:p>`. */
   xmlEnd: number;
+  /** Where a new paragraph in front of it goes: before the table it opens, if it does. */
+  before: number;
+  /** Where one behind it goes: after the table it closes. */
+  after: number;
   /** The paragraph as it stands in the file. */
   xml: string;
   /** Its text, piece by piece. Everything between them the buffer cannot show. */
@@ -166,6 +170,8 @@ export function docxXmlToParagraphs(xml: string): Para[] {
   // term between cells, so the writer has to be able to recognise and refuse
   // them. Tables nest, hence a depth rather than a flag.
   let tblDepth = 0;
+  let tblStart = 0; // the outermost table…
+  let tblFirst = 0; // …and the index of its first paragraph
 
   TAG_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -193,10 +199,24 @@ export function docxXmlToParagraphs(xml: string): Para[] {
     }
 
     switch (name) {
-      case 'w:tbl':
-        if (isClose) tblDepth = Math.max(0, tblDepth - 1);
-        else if (!isSelf) tblDepth++;
+      case 'w:tbl': {
+        if (isSelf) break;
+        if (!isClose) {
+          if (tblDepth++ === 0) {
+            tblStart = start;
+            tblFirst = paras.length;
+          }
+          break;
+        }
+        tblDepth = Math.max(0, tblDepth - 1);
+        const first = paras[tblFirst];
+        const last = paras[paras.length - 1];
+        if (tblDepth === 0 && first && last) {
+          first.src.before = tblStart;
+          last.src.after = end;
+        }
         break;
+      }
       case 'w:tc': {
         const last = paras[paras.length - 1];
         if (isClose && last) last.endsCell = true;
@@ -210,7 +230,7 @@ export function docxXmlToParagraphs(xml: string): Para[] {
         // <w:p/> — an empty paragraph still occupies a line
         if (p && (isClose || isSelf)) {
           p.text = p.src.pieces.map((piece) => piece.text).join('');
-          p.src.xmlEnd = end;
+          p.src.xmlEnd = p.src.after = end;
           p.src.xml = xml.slice(p.src.xmlStart, end);
           paras.push(p);
           p = null;
@@ -296,7 +316,17 @@ function emptyPara(xmlStart: number, pAttrs: string, inTable: boolean): Para {
     styleListed: false,
     inTable,
     endsCell: false,
-    src: { xmlStart, xmlEnd: -1, xml: '', pieces: [], pPrXml: '', pAttrs, synthesizedPrefix: '' },
+    src: {
+      xmlStart,
+      xmlEnd: -1,
+      before: xmlStart,
+      after: -1,
+      xml: '',
+      pieces: [],
+      pPrXml: '',
+      pAttrs,
+      synthesizedPrefix: '',
+    },
   };
 }
 

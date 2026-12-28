@@ -7,7 +7,7 @@ import { strToU8 } from 'fflate';
 import { importPatentDoc, exportPatentDoc } from '../importDoc.ts';
 import { documentXmlOf } from './write.ts';
 import { readDocx } from './read.ts';
-import { splitPatentDoc } from '../docSplit.ts';
+import { readSections, splitPatentDoc } from '../docSplit.ts';
 import { makeDocx, para, xmlFault } from './fixture.ts';
 
 /** A seeded generator, so a failure is the same failure on the next run. */
@@ -16,6 +16,7 @@ const random = (seed: number) => () =>
 
 const H = (text: string) => para(text, { style: 'Heading1' });
 const PAGE_BREAK = '<w:r><w:br w:type="page"/></w:r>';
+const SECTION_BREAK = '<w:sectPr><w:type w:val="nextPage"/></w:sectPr>';
 /** What a paragraph can hold that the buffer does not show, each with a name of its own. */
 const unseen = (i: number) => [
   `<w:r><w:drawing><wp:docPr id="${i}"/></w:drawing></w:r>`,
@@ -70,6 +71,11 @@ function run(kind: Kind, seed: number) {
       `<w:p>${own}${i === 0 && at > 0.7 ? PAGE_BREAK : ''}${run}${thing}${i === n - 1 ? PAGE_BREAK : ''}</w:p>`
     );
   }
+  // What a section can end with: a table, or a section break in its last paragraph.
+  const ending = rnd();
+  if (ending < 0.2) source.push(table([para('Cell Xa'), para('Cell Xb')]));
+  else if (ending < 0.4)
+    source.push(source.pop()?.replace('</w:pPr><w:r>', `${SECTION_BREAK}</w:pPr><w:r>`) ?? '');
   const claims = kind !== 'prose';
   const body =
     H('Detailed Description') +
@@ -110,7 +116,9 @@ function run(kind: Kind, seed: number) {
     refList: '',
   });
   // Which list holds the steps shows in the text of the claims, before it is edited.
-  const again = splitPatentDoc(readDocx(out.bytes), imported.split.claimLists);
+  const { paragraphs } = readDocx(out.bytes);
+  const { sections } = splitPatentDoc({ paragraphs });
+  const again = readSections(paragraphs, sections, imported.split.claimLists);
   return {
     imported,
     out,
@@ -134,10 +142,19 @@ describe('random edits survive the round trip', () => {
       // so renumbering a typed claim is an edit.
       const source = imported.split[kind === 'prose' ? 'descParas' : 'claimsParas'];
       const now = text.split('\n');
+      const was = imported.doc.documentXml;
+      // A break at the end of a paragraph moves behind what is added there. None is
+      // lost, unless the blank line that stands for it is deleted.
+      const breaks = new RegExp(`${PAGE_BREAK}|${SECTION_BREAK}|<w:r></w:r>`, 'g');
+      const count = (s: string, what: string) => s.split(what).length;
+      if (!edited.has(''))
+        expect(count(xml, 'w:type="page"'), where).toBe(count(was, 'w:type="page"'));
+      expect(count(xml, SECTION_BREAK), where).toBe(count(was, SECTION_BREAK));
       for (const p of source) {
         const line = p.text.trim();
         if (!line || edited.has(line) || (kind === 'typed' && !now.includes(line))) continue;
-        expect(xml, where).toContain(imported.doc.documentXml.slice(p.src.xmlStart, p.src.xmlEnd));
+        if (p.src.xml.search(breaks) < 0) expect(xml, where).toContain(p.src.xml);
+        else expect(xml.replace(breaks, '')).toContain(p.src.xml.replace(breaks, ''));
       }
       // What the buffer does not show is still where it was, for as long as its
       // paragraph has text: in either half of one that was split, and for a picture

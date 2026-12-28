@@ -41,7 +41,7 @@ describe('splitPatentDoc — English application', () => {
     expect(r.lang).toBe('en');
   });
   it('does not renumber claims that already carry typed numbers', () => {
-    expect(r.detected.synthesizedClaimNumbers).toBe(0);
+    expect(r.synthesizedClaimNumbers).toBe(0);
   });
 });
 
@@ -51,8 +51,8 @@ describe('splitPatentDoc — auto-numbered claims', () => {
     // The DE fixture's claims use <w:numPr>, so the text carries no digits.
     expect(r.claims.split('\n')[0]).toMatch(/^1\. /);
     expect(r.claims.split('\n')[1]).toMatch(/^2\. /);
-    expect(r.detected.synthesizedClaimNumbers).toBe(2);
-    expect(r.detected.unusualNumbering).toBe(false);
+    expect(r.synthesizedClaimNumbers).toBe(2);
+    expect(r.unusualNumbering).toBe(false);
   });
   it('records the synthesized prefix so export can strip it again', () => {
     const r = split(DE_BODY);
@@ -62,7 +62,7 @@ describe('splitPatentDoc — auto-numbered claims', () => {
     const body = para('Claims', { style: 'Heading1' }) + para('1. A device (10).', { num: true });
     const r = split(body);
     expect(r.claims).toBe('1. A device (10).');
-    expect(r.detected.synthesizedClaimNumbers).toBe(0);
+    expect(r.synthesizedClaimNumbers).toBe(0);
   });
   it('puts the number in front of the text, not of a page break the claim opens with', () => {
     const body =
@@ -78,7 +78,7 @@ describe('splitPatentDoc — auto-numbered claims', () => {
 
   it('flags claims with numbers that are no claim numbers instead of guessing at them', () => {
     const r = claims(item('A device (10).', 1, 1), item('A device (10) of claim a).', 1, 1));
-    expect(r.detected.unusualNumbering).toBe(true);
+    expect(r.unusualNumbering).toBe(true);
     expect(r.claims).toBe('A device (10).\nA device (10) of claim a).');
   });
   it('gives the steps and features inside a claim no number, and nothing to flag', () => {
@@ -102,7 +102,7 @@ describe('splitPatentDoc — auto-numbered claims', () => {
       'drying (S3).',
       '3. The method of claim 2.',
     ]);
-    expect(r.detected.unusualNumbering).toBe(false);
+    expect(r.unusualNumbering).toBe(false);
   });
   it('gives the steps inside a typed claim no number either', () => {
     const r = claims(para('1. A method of:'), item('heating (S1);'), item('cooling (S2).'));
@@ -234,7 +234,7 @@ describe('reference-sign list', () => {
 });
 
 // Export rewrites the paragraphs a buffer came from. For the reference-sign
-// list that is only safe when the source marks it out unambiguously — the three
+// list that is only safe when the source marks it out unambiguously — the two
 // ways it does not would each damage the file rather than update it.
 describe('refListWritable', () => {
   const H = (t: string) => para(t, { style: 'Heading1' });
@@ -261,27 +261,6 @@ describe('refListWritable', () => {
       para('1. A device (10).'),
     ].join('');
     expect(check(body)).toEqual({ ok: false, reason: 'noSection' });
-  });
-
-  it('refuses when the list is also inside the description buffer', () => {
-    // No detailed-description heading, so the splitter falls back to
-    // "everything before the claims" — which swallows the list. Both buffers
-    // would then plan edits over the same bytes of document.xml.
-    const body = [
-      para('The device 10 comprises a housing 12.'),
-      H('LIST OF REFERENCE SIGNS'),
-      para('10 device'),
-      H('CLAIMS'),
-      para('1. A device (10).'),
-    ].join('');
-    const r = split(body);
-    expect(r.detected.fellBack).toBe(true);
-    // The overlap is real, not merely suspected.
-    const hit = r.descParas.some((d) =>
-      r.signListParas.some((g) => d.src.xmlStart < g.src.xmlEnd && g.src.xmlStart < d.src.xmlEnd)
-    );
-    expect(hit).toBe(true);
-    expect(check(body)).toEqual({ ok: false, reason: 'ambiguous' });
   });
 
   it('refuses a list laid out as a table', () => {
@@ -363,5 +342,86 @@ describe('sections never overlap', () => {
     const r = split(body);
     expect(r.description).toContain('Das Gehäuse 12 ist aus Aluminium.');
     expect(r.claims).toBe('1. Vorrichtung (10).');
+  });
+});
+
+describe('headings that depend on what stands around them', () => {
+  const H = (t: string) => para(t, { style: 'Heading1' });
+  const DESC = para('The device 10 comprises a housing 12.');
+  const CLAIM = para('1. A device (10).');
+
+  it('are not looked for in a table of contents', () => {
+    const real = [H('Detailed Description'), DESC, H('Claims'), CLAIM].join('');
+    const entry = (t: string, style?: string) => para(t, { style });
+    for (const toc of [
+      entry('Detailed Description\t2') + entry('Claims\t9'),
+      entry('Detailed Description', 'TOC1') + entry('Claims', 'TOC1'),
+      entry('Detailed Description', 'Verzeichnis1') + entry('Claims', 'Verzeichnis1'),
+      entry('Detailed Description') + entry('Claims') + entry('Abstract'),
+    ]) {
+      const r = split(toc + real);
+      expect(r.description).toBe('The device 10 comprises a housing 12.');
+      expect(r.claims).toBe('1. A device (10).');
+    }
+  });
+
+  it('take "Description of the Drawings" for the list of figures where it is one', () => {
+    const figures = para('Fig. 1 is a side view.') + para('Fig. 2 is a section along Fig. 1.');
+    const listed = split(
+      [H('Description of the Drawings'), figures, H('Detailed Description'), DESC].join('')
+    );
+    expect(listed.description).toBe('The device 10 comprises a housing 12.');
+    // With nothing else to be the description, it is that.
+    const alone = split(H('Description of the Drawings') + figures);
+    expect(alone.description).toContain('Fig. 1 is a side view.');
+    // A description that opens with the figures names the parts by their signs.
+    const shows = para('Fig. 1 shows the device 10 with a housing 12.');
+    const both = split(
+      [H('Beschreibung der Zeichnungen'), shows, H('Ausführungsbeispiel 2'), DESC].join('')
+    );
+    expect(both.description).toContain('Fig. 1 shows the device 10');
+  });
+
+  it('take a bare "Description" only after the list of figures', () => {
+    const title = H('Description') + para('Field of the invention.');
+    const figures = H('Brief Description of the Drawings') + para('Fig. 1 is a view.');
+    expect(split(title + figures + H('Description') + DESC).description).toBe(
+      'The device 10 comprises a housing 12.'
+    );
+    expect(split(title + DESC).detected.fellBack).toBe(true);
+  });
+
+  it('take a line about claims for a heading only when a claim follows', () => {
+    const lead = 'Having thus described the invention, it is claimed:';
+    expect(split(H('Detailed Description') + DESC + para(lead) + CLAIM)).toMatchObject({
+      description: 'The device 10 comprises a housing 12.',
+      claims: '1. A device (10).',
+    });
+    expect(split(DESC + para(lead) + DESC).detected.claims).toBe(false);
+    const own = para('2. The device of claim 1, comprising:') + para('3. A cover (14).');
+    expect(split(H('Claims') + CLAIM + own).claims.split('\n')).toHaveLength(3);
+  });
+
+  it('do not end the description at a long "Summary"', () => {
+    const long = para('The invention relates to a device 10. '.repeat(80).trim());
+    const doc = (body: string) =>
+      split([H('Detailed Description'), DESC, H('Summary'), body, DESC].join(''));
+    expect(doc(long).description).toContain('The invention relates');
+    expect(doc(para('A device.')).description).toBe('The device 10 comprises a housing 12.');
+  });
+});
+
+describe('a draft without a description heading', () => {
+  it('keeps the reference list out of the description, wherever it stands', () => {
+    const H = (t: string) => para(t, { style: 'Heading1' });
+    const list = [H('Bezugszeichenliste'), para('10 Vorrichtung'), para('12 Gehäuse')].join('');
+    const text = para('Die Vorrichtung 10 umfasst ein Gehäuse 12.');
+    const claims = H('Patentansprüche') + para('1. Vorrichtung (10).');
+    for (const body of [text + list + claims, list + text + claims]) {
+      const r = split(body);
+      expect(r.description).toBe('Die Vorrichtung 10 umfasst ein Gehäuse 12.');
+      expect(r.signList).toBe('10 Vorrichtung\n12 Gehäuse');
+      expect(refListWritable(r)).toEqual({ ok: true });
+    }
   });
 });

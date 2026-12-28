@@ -32,6 +32,8 @@ const p = (over: ParaOver = {}): Para => ({
   src: {
     xmlStart: 0,
     xmlEnd: 0,
+    before: 0,
+    after: 0,
     pPrXml: '',
     xml: '',
     pieces: [],

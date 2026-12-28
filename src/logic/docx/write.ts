@@ -13,11 +13,21 @@
 //                      holds
 
 import { unzipSync, zipSync, strToU8 } from 'fflate';
-import { bufferLines } from '../blankEdges.ts';
+import { blankEdges, bufferLines } from '../blankEdges.ts';
 import { DocxError, readDocx } from './read.ts';
 import type { Para, PatentDoc } from './read.ts';
 import { alignLines } from './lineDiff.ts';
-import { applyCuts, editParagraph, fileText, mustStay, newParagraph, runFor } from './paraXml.ts';
+import {
+  applyCuts,
+  editParagraph,
+  endBreaks,
+  endsPage,
+  fileText,
+  mustStay,
+  newParagraph,
+  runFor,
+} from './paraXml.ts';
+import type { EndBreaks } from './paraXml.ts';
 import {
   claimKey,
   isClaimLine,
@@ -61,18 +71,19 @@ export interface NewSection {
  * Not simply the neighbour: a blank spacer paragraph carries neither the claim
  * indentation nor the `<w:numPr>`, so cloning it drops the new claim to a
  * different alignment from every other claim — and, on an auto-numbered list,
- * leaves it unnumbered.
+ * leaves it unnumbered. Nor a table cell, for a paragraph outside the table.
  */
-function templateNear(paras: Para[], i: number): Para | undefined {
-  for (let k = Math.min(i, paras.length - 1); k >= 0; k--) {
-    const p = paras[k];
-    if (p?.text.trim()) return p;
-  }
-  for (let k = i + 1; k < paras.length; k++) {
-    const p = paras[k];
-    if (p?.text.trim()) return p;
-  }
-  return paras[Math.max(0, Math.min(i, paras.length - 1))];
+function templateNear(paras: Para[], i: number, inTable: boolean): Para | undefined {
+  const nearest = (fits: (p: Para) => unknown): Para | undefined =>
+    paras
+      .slice(0, i + 1)
+      .reverse()
+      .find(fits) ?? paras.slice(i + 1).find(fits);
+  return (
+    nearest((p) => p.text.trim() && p.inTable === inTable) ??
+    nearest((p) => p.text.trim()) ??
+    paras[Math.max(0, Math.min(i, paras.length - 1))]
+  );
 }
 
 /** A brand-new `<w:p>` carrying the surrounding paragraphs' formatting. */
@@ -81,21 +92,21 @@ function clonedParagraph(
   i: number,
   line: string,
   listTpl: Para | null,
-  claims?: boolean
+  opts: { claims?: boolean; inTable: boolean; end?: EndBreaks | null }
 ): string {
   // A claim always copies the list, wherever in the section it is being added.
-  const tpl = listTpl && isClaimLine(line) ? listTpl : templateNear(paras, i);
+  const tpl = listTpl && isClaimLine(line) ? listTpl : templateNear(paras, i, opts.inTable);
   // Only reachable with a non-empty `paras`, which planEdits guarantees.
   if (!tpl) return '';
   // An empty line is a spacer, and an empty list item would still consume a
   // claim number, so it inherits the formatting but never the numbering.
-  if (!line.trim()) return newParagraph(unlisted(tpl), line);
-  const { para, text } = claims
+  if (!line.trim()) return newParagraph(unlisted(tpl), line, undefined, opts.end);
+  const { para, text } = opts.claims
     ? conformClaim(tpl, line, listTpl)
     : { para: tpl, text: stripAutoNumber(line, tpl) };
   // Splitting a paragraph in two gives the text of one half to a new paragraph.
   const from = [paras[i], paras[i + 1]].find((p) => p && fileText(p).includes(text));
-  return newParagraph(para, text, from);
+  return newParagraph(para, text, from, opts.end);
 }
 
 // A textarea hands back \n, but text pasted from another tool can carry CRLF or
@@ -104,6 +115,24 @@ function clonedParagraph(
 // <w:t> is normalized back to a line break by any XML parser, so it would not
 // survive the trip anyway.
 const normalizeNewlines = (s: string): string => String(s).replace(/\r\n?/g, '\n');
+
+/** What became of the lines of one paragraph. */
+interface Fate {
+  /** As they were. */
+  was: string[];
+  /** As they are; none are left of a deleted paragraph. */
+  lines: string[];
+  /** To add as new paragraphs after it. */
+  added: string[];
+  /** How many of those stand in front of the breaks it ends with, 0 for none. */
+  breakAfter: number;
+}
+
+/** A line to add, and the breaks it takes over. */
+interface NewLine {
+  line: string;
+  end?: EndBreaks | null;
+}
 
 /**
  * Work out which paragraphs changed, for one buffer.
@@ -122,7 +151,7 @@ export function planEdits(
   if (!paras || !paras.length) return [];
   // The line array exactly as the importer assembled the buffer, so the diff
   // lines up with what the user actually saw.
-  const { lines: visOld, owner: visOwner, before, after } = bufferLines(paras);
+  const { lines: visOld, owner: visOwner, before } = bufferLines(paras);
 
   const newLines = normalizeNewlines(editedText).split('\n');
   if (visOld.join('\n') === newLines.join('\n')) return [];
@@ -133,37 +162,40 @@ export function planEdits(
     opts.claims ? claimKey : undefined
   );
 
-  // Gather each paragraph's new text from its (possibly re-mapped) lines.
-  const byPara = new Map<number, { lines: string[]; deleted: boolean }>();
-  /** paragraph index → lines to add as new paragraphs after it */
-  const added = new Map<number, string[]>();
-  /** paragraph index → its last visible line */
-  const lastLineOf = new Map<number, number>();
-  visOwner.forEach((pi, li) => lastLineOf.set(pi, li));
-
+  // What became of each paragraph's lines.
+  const byPara = new Map<number, Fate>();
+  /** The last line of each paragraph that has text. */
+  const lastText = new Map<number, number>();
+  visOwner.forEach((pi, li) => visOld[li]?.trim() && lastText.set(pi, li));
   visOwner.forEach((pi, li) => {
-    let rec = byPara.get(pi);
-    if (!rec) byPara.set(pi, (rec = { lines: [], deleted: true }));
+    const fate = byPara.get(pi) ?? { was: [], lines: [], added: [], breakAfter: 0 };
+    byPara.set(pi, fate);
+    fate.was.push(visOld[li] ?? '');
     const to = map[li];
     if (to != null) {
-      rec.lines.push(newLines[to] ?? '');
-      rec.deleted = false;
+      if (!fate.added.length) fate.lines.push(newLines[to] ?? '');
+      else fate.breakAfter ||= fate.added.length;
     }
-    const ins = insertAfter.get(li);
-    if (!ins) return;
-    if (li === lastLineOf.get(pi)) {
-      // A line added after this paragraph is a new paragraph. Folding it in as
-      // a <w:br/> instead is what made an inserted claim show up indented and
-      // unnumbered: a soft break inside a hanging-indent paragraph renders at
-      // the indent, and Word's list numbering only counts paragraphs.
-      added.set(pi, [...(added.get(pi) ?? []), ...ins]);
-    } else {
-      // ...but a line added between two lines of ONE paragraph (a paragraph
-      // holding <w:br/>s of its own) really does belong inside it.
-      rec.lines.push(...ins);
-      rec.deleted = false;
-    }
+    // A line added after this paragraph is a new paragraph. Folding it in as a
+    // <w:br/> instead is what made an inserted claim show up indented and
+    // unnumbered: a soft break inside a hanging-indent paragraph renders at the
+    // indent, and Word's list numbering only counts paragraphs. But a line added
+    // between two lines of ONE paragraph (a paragraph holding <w:br/>s of its own)
+    // really does belong inside it.
+    (li < (lastText.get(pi) ?? 0) ? fate.lines : fate.added).push(...(insertAfter.get(li) ?? []));
   });
+  // Lines added past the end follow the last paragraph the user could SEE. Not the
+  // last one in the section: toText() trims trailing blank ones, so appending after
+  // those puts a blank line between the last claim and the new one that the buffer
+  // never showed.
+  const firstPi = visOwner[0] ?? 0;
+  const lastPi = visOwner[visOwner.length - 1] ?? paras.length - 1;
+  const lastFate = byPara.get(lastPi);
+  if (lastFate && tail.length) {
+    lastFate.added.push(...tail);
+    // The buffer does not show either what ends the page there.
+    if (tail.some((l) => l.trim())) lastFate.breakAfter = lastFate.added.length;
+  }
 
   // How this section numbers its claims — Word's list, or numbers typed into
   // the text. Every claim line written below is made to match it.
@@ -174,48 +206,64 @@ export function planEdits(
     opts.claims ? conformClaim(para, line, listTpl) : { para, text: stripAutoNumber(line, para) };
 
   const splices: Splice[] = [];
-  const firstPi = visOwner[0];
-  const lastPi = visOwner[visOwner.length - 1];
-  for (const [pi, rec] of byPara) {
-    const was = paras[pi];
-    if (!was) continue;
-    if (rec.deleted) {
-      // One that has to stay is emptied, and no longer takes up a number.
-      const xml = mustStay(was) ? editParagraph(was, '', unlisted(was).src.pPrXml) : '';
-      if (xml !== was.src.xml)
-        splices.push({ xmlStart: was.src.xmlStart, xmlEnd: was.src.xmlEnd, xml });
-      continue;
-    }
-    // Breaks at the edge of the section never showed in the buffer, so their
-    // absence from it is no edit.
-    const edge = (text: string): string =>
-      [...(pi === firstPi ? before : []), text, ...(pi === lastPi ? after : [])].join('\n');
-    const line = rec.lines.join('\n');
-    // Whatever the user left alone stays as it is, numbering included.
-    if (edge(line) === was.text) continue;
-    const { para, text } = finalise(was, line);
-    // The numbering can change without the text: the claim text can be identical
-    // and still be sitting in the wrong kind of paragraph.
-    const xml = editParagraph(was, edge(text), para.src.pPrXml);
-    if (xml !== was.src.xml)
-      splices.push({ xmlStart: was.src.xmlStart, xmlEnd: was.src.xmlEnd, xml });
-  }
-
-  /** Add lines as new paragraphs beside paragraph `pi`, formatted like it. */
-  const insert = (lines: string[], pi: number, side: 'xmlStart' | 'xmlEnd'): void => {
-    const at = paras[pi]?.src[side];
-    if (!lines.length || at === undefined) return;
-    const xml = lines.map((l) => clonedParagraph(paras, pi, l, listTpl, opts.claims)).join('');
+  /** Add lines as new paragraphs at `at`, formatted like those around paragraph `pi`. */
+  const insert = (at: number, lines: NewLine[], pi: number, inTable: boolean): void => {
+    if (!lines.length) return;
+    const xml = lines
+      .map(({ line, end }) => clonedParagraph(paras, pi, line, listTpl, { ...opts, inTable, end }))
+      .join('');
     splices.push({ xmlStart: at, xmlEnd: at, xml, append: true });
   };
-  insert(head, firstPi ?? 0, 'xmlStart');
-  // Lines added mid-buffer become new paragraphs after the one they follow.
-  for (const [pi, lines] of added) insert(lines, pi, 'xmlEnd');
-  // Lines added past the end follow the last paragraph the user could SEE.
-  // Not the last paragraph in the section: toText() trims trailing blank ones,
-  // so appending after those puts a blank line between the last claim and the
-  // new one that the buffer never showed.
-  insert(tail, lastPi ?? paras.length - 1, 'xmlEnd');
+  // Beside the first or last cell of a table a line stands outside the table,
+  // unless it was part of the text of the cell.
+  const isPart = (p: Para, line: string): boolean =>
+    !!line.trim() && fileText(p).includes(line.trim());
+
+  for (const [pi, { was, lines, added, breakAfter }] of byPara) {
+    const file = paras[pi];
+    if (!file) continue;
+    // What ends the page behind the paragraph moves behind the lines added there.
+    let end = breakAfter ? endBreaks(file) : null;
+    if (pi === lastPi && end && !end.sectPr && !endsPage(end.runs)) end = null;
+    const para = end ? end.para : file;
+
+    // Breaks at the edge of the section never showed in the buffer, so their
+    // absence from it is no edit.
+    const lead = pi === firstPi ? before.map((l) => `${l}\n`).join('') : '';
+    const shown = (end ? was.slice(0, was.length - blankEdges(was).tail) : was).join('\n');
+    const edge = (text: string): string =>
+      lead + text + para.text.slice(lead.length + shown.length);
+    const now = lines.join('\n');
+    let xml = para.src.xml;
+    if (!now.trim() && (shown.trim() || !lines.length)) {
+      // Its text is gone. If it has to stay it no longer takes up a number, and a
+      // page break stays where the buffer still shows a line for it or never did.
+      const breaks = endsPage(xml) ? edge('\n'.repeat(lines.length)) : now;
+      const stays = lines.length || breaks || mustStay(para);
+      xml = stays ? editParagraph(para, breaks, unlisted(para).src.pPrXml) : '';
+    } else if (now !== shown) {
+      // Whatever the user left alone stays as it is, numbering included.
+      const { para: as, text } = finalise(para, now);
+      // The numbering can change without the text: the claim text can be identical
+      // and still be sitting in the wrong kind of paragraph.
+      xml = editParagraph(para, edge(text), as.src.pPrXml);
+    }
+    const { xmlStart, xmlEnd, before: above, after: below } = file.src;
+    if (xml !== file.src.xml) splices.push({ xmlStart, xmlEnd, xml });
+
+    const behind = added.map((line, i) => ({ line, end: i + 1 === breakAfter ? end : null }));
+    let n = behind.findIndex(({ line }) => below !== xmlEnd && !isPart(file, line));
+    if (n < 0) n = behind.length;
+    insert(xmlEnd, behind.slice(0, n), pi, file.inTable);
+    insert(below, behind.slice(n), pi, false);
+    if (pi !== firstPi) continue;
+    n = head.length;
+    while (n > 0 && above !== xmlStart && isPart(file, head[n - 1] ?? '')) n--;
+    if (above === xmlStart) n = 0;
+    const front = head.map((line) => ({ line }));
+    insert(above, front.slice(0, n), pi, false);
+    insert(xmlStart, front.slice(n), pi, file.inTable);
+  }
   return splices;
 }
 
@@ -273,15 +321,26 @@ const applySplices = (xml: string, splices: Splice[]): string =>
       .map((s) => ({ from: s.xmlStart, to: s.xmlEnd, text: s.xml }))
   );
 
+/** What an export changes in document.xml, over all buffers. */
+export const planDocx = (buffers: WriteBuffer[]): Splice[] =>
+  buffers.flatMap((b) => planEdits(b.paras, b.text, { claims: b.claims }));
+
+/** Where something at `at` that no splice touches stands once they are applied. */
+export const offsetAfter = (splices: Splice[], at: number): number =>
+  splices.reduce(
+    (to, s) => (s.xmlStart <= at ? to + s.xml.length - (s.xmlEnd - s.xmlStart) : to),
+    at
+  );
+
+/** Produce an edited .docx: planDocx and spliceDocx in one. */
+export const writeDocx = (doc: PatentDoc, buffers: WriteBuffer[]): Uint8Array =>
+  spliceDocx(doc, planDocx(buffers));
+
 /**
- * Produce an edited .docx.
- * @returns the new file
+ * The file with these changes made to it.
  * @throws {DocxError} code 'spliceOverlap' rather than emitting a broken file
  */
-export function writeDocx(doc: PatentDoc, buffers: WriteBuffer[]): Uint8Array {
-  const splices: Splice[] = [];
-  for (const b of buffers) splices.push(...planEdits(b.paras, b.text, { claims: b.claims }));
-
+export function spliceDocx(doc: PatentDoc, splices: Splice[]): Uint8Array {
   const xml = applySplices(doc.documentXml, splices);
   const entries = unzipSync(doc.bytes);
   entries[doc.part] = strToU8(xml);

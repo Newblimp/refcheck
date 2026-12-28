@@ -29,7 +29,6 @@ const loadDocIO = () => import('../logic/importDoc.ts');
 // Why an edited reference list was left out of the export, per refListWritable.
 const REF_SKIPPED: Partial<Record<RefListStatus, keyof Strings>> = {
   noSection: 'expRefNoSection',
-  ambiguous: 'expRefAmbiguous',
   table: 'expRefTable',
 };
 
@@ -147,9 +146,9 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
     const d = split.detected;
     if (!d.description) warnings.push({ key: 'impNoDesc' });
     if (!d.claims) warnings.push({ key: 'impNoClaims' });
-    if (d.synthesizedClaimNumbers)
-      warnings.push({ key: 'impRenumbered', arg: d.synthesizedClaimNumbers });
-    if (d.unusualNumbering) warnings.push({ key: 'impUnusualNum' });
+    if (split.synthesizedClaimNumbers)
+      warnings.push({ key: 'impRenumbered', arg: split.synthesizedClaimNumbers });
+    if (split.unusualNumbering) warnings.push({ key: 'impUnusualNum' });
     setReport({
       kind: warnings.length ? 'warn' : 'ok',
       descChars: split.description.length,

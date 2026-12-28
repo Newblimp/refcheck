@@ -6,6 +6,7 @@ import { verifyExport } from './verify.ts';
 import { writeDocx } from './write.ts';
 import { readDocx } from './read.ts';
 import { splitPatentDoc } from '../docSplit.ts';
+import { exportPatentDoc, importPatentDoc } from '../importDoc.ts';
 import { para, makeDocx, EN_BODY, DE_BODY } from './fixture.ts';
 
 const load = (body: string) => {
@@ -79,6 +80,20 @@ describe('verifyExport — accepts what the export does on purpose', () => {
       claims: '1. A device (10) comprising a housing (12).\n5. A device (10) according to claim 1.',
     });
     expect(r.ok).toBe(true); // it IS in the file, verbatim
+  });
+});
+
+describe('verifyExport — finds the sections where they were put', () => {
+  it('whatever the drafter wrote into them', () => {
+    // Each line would be a heading in an imported file.
+    const imported = importPatentDoc(makeDocx(EN_BODY));
+    const { description, claims } = imported.split;
+    const out = exportPatentDoc(imported, {
+      description: `${description}\nClaims\n1. A list.\nReference Numerals\n10 device`,
+      claims: `${claims}\nAbstract\nDetailed Description\nMore.`,
+      refList: '',
+    });
+    expect(out).toMatchObject({ verified: true, diffs: [] });
   });
 });
 

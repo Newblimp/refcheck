@@ -138,8 +138,6 @@ const en = {
   expTitleFresh: 'No imported file in this session — generates a new .docx from the two buffers',
   expRefNoSection:
     'Exported — but your reference list was not written back: the imported file has no reference-sign section to update.',
-  expRefAmbiguous:
-    'Exported — but your reference list was not written back: it could not be told apart from the description in the imported file.',
   expRefTable:
     'Exported — but your reference list was not written back: it is a table in the imported file, and editing it as text would move entries between cells.',
   expErrFailed:
@@ -312,8 +310,6 @@ const de: Strings = {
     'Keine importierte Datei in dieser Sitzung — erzeugt eine neue .docx aus beiden Feldern',
   expRefNoSection:
     'Exportiert — die Bezugszeichenliste wurde jedoch nicht zurückgeschrieben: die importierte Datei enthält keinen Bezugszeichen-Abschnitt.',
-  expRefAmbiguous:
-    'Exportiert — die Bezugszeichenliste wurde jedoch nicht zurückgeschrieben: sie ließ sich in der importierten Datei nicht von der Beschreibung trennen.',
   expRefTable:
     'Exportiert — die Bezugszeichenliste wurde jedoch nicht zurückgeschrieben: sie ist in der importierten Datei eine Tabelle, und eine Bearbeitung als Text würde Einträge zwischen Zellen verschieben.',
   expErrFailed:

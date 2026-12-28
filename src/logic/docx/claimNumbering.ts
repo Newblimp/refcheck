@@ -17,6 +17,7 @@
 // touches the zip or the buffer.
 
 import { startsWithClaimNumber, stripClaimNumber } from '../constants.ts';
+import { copiedProps, sectionBreakIn } from './paraXml.ts';
 import type { Para } from './read.ts';
 
 /** `<w:numPr>…</w:numPr>`, self-closing or not. */
@@ -116,7 +117,7 @@ export function conformClaim(
   // typed number must go.
   const src = {
     ...para.src,
-    pPrXml: listTpl.src.pPrXml,
+    pPrXml: copiedProps(listTpl.src.pPrXml, sectionBreakIn(para.src.pPrXml)),
     synthesizedPrefix: listTpl.src.synthesizedPrefix,
   };
   return { para: { ...para, src, item: listTpl.item }, text: stripClaimNumber(line) };

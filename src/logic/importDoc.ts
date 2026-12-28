@@ -4,7 +4,7 @@
 // under the node environment.
 
 import { readDocx, DocxError } from './docx/read.ts';
-import { writeDocx, createDocx } from './docx/write.ts';
+import { createDocx, planDocx, spliceDocx } from './docx/write.ts';
 import { verifyExport } from './docx/verify.ts';
 import { splitPatentDoc, refListWritable } from './docSplit.ts';
 import { detectLang } from './detectLang.ts';
@@ -78,8 +78,8 @@ export function importPatentDoc(buf: ArrayBuffer | Uint8Array): ImportResult {
  * no way to get their work out — but `verified` is false and `diffs` says where,
  * so the UI can warn instead of letting a quietly wrong document through.
  *
- * The reference-sign list is written back too, but only when the source marks
- * it out unambiguously — see refListWritable. When it does not, the other
+ * The reference-sign list is written back too, if the source has one and it is no
+ * table — see refListWritable. Otherwise the other
  * buffers still export and `refList` reports why the list was left alone, so
  * the caller can say so rather than let the user believe an edit was saved.
  *
@@ -100,11 +100,13 @@ export function exportPatentDoc(
     // and planEdits would produce no splices for it anyway.
     const unchanged = refList === imported.split.signList;
     if (can.ok && !unchanged) write.push({ paras: imported.split.signListParas, text: refList });
-    const bytes = writeDocx(imported.doc, write);
+    const splices = planDocx(write);
+    const bytes = spliceDocx(imported.doc, splices);
     const check = verifyExport(
       bytes,
       { ...buffers, refList: can.ok ? refList : undefined },
-      imported
+      imported,
+      splices
     );
     // `!can.ok` narrows the union to the refusing member, which carries the
     // reason. (This was an `'reason' in can` check under JSDoc, where a boolean

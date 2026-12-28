@@ -153,3 +153,60 @@ describe('HEADINGS dictionary', () => {
     }
   });
 });
+
+describe('matchHeading — the long tail', () => {
+  const { DETAILED_DESC, CLAIMS, FIGURE_LISTING, SIGN_LIST, ABSTRACT } = SECTION_KINDS;
+  it.each([
+    ['DETAILED DESCRIPTION OF THE PRESENTLY PREFERRED EMBODIMENTS', DETAILED_DESC],
+    ['More Detailed Description', DETAILED_DESC],
+    ['Description of Exemplary Embodiments', DETAILED_DESC],
+    ['Best Mode for Carrying Out the Invention', DETAILED_DESC],
+    ['Mode(s) for Carrying Out the Invention', DETAILED_DESC],
+    ['Ausführliche Beschreibung der Erfindung', DETAILED_DESC],
+    ['Beschreibung eines bevorzugten Ausführungsbeispiels', DETAILED_DESC],
+    ['Weg(e) zur Ausführung der Erfindung', DETAILED_DESC],
+    ['5.1 Detaillierte Beschreibung', DETAILED_DESC],
+    ['– Detaillierte Beschreibung –', DETAILED_DESC],
+    ['Brief Description of the Several Views of the Drawing', FIGURE_LISTING],
+    ['Kurze Erläuterung der beigefügten Figuren', FIGURE_LISTING],
+    ['Claims (amended)', CLAIMS],
+    ['Listing of Claims:', CLAIMS],
+    ['Amendments to the Claims', CLAIMS],
+    ['Neue Patentansprüche', CLAIMS],
+    ['Geänderte Ansprüche', CLAIMS],
+    ['P a t e n t a n s p r ü c h e', CLAIMS],
+    ['Description of Reference Numerals', SIGN_LIST],
+    ['Verzeichnis der Bezugszeichen', SIGN_LIST],
+    ['Bezugsziffern', SIGN_LIST],
+    ['Zusammenfassung der Offenbarung', ABSTRACT],
+  ])('%s', (line, kind) => {
+    expect(matchHeading(line)).toMatchObject({ kind, depends: false });
+  });
+
+  it.each([
+    ['What is claimed as new and desired to be protected by Letters Patent is:', CLAIMS],
+    ['Having thus described my invention, I claim:', CLAIMS],
+    ['Claims 1-10', CLAIMS],
+    ['Ansprüche 1 bis 10', CLAIMS],
+    ['Es wird beansprucht:', CLAIMS],
+    ['Description', DETAILED_DESC],
+    ['Beschreibung', DETAILED_DESC],
+  ])('%s — only in the right place', (line, kind) => {
+    expect(matchHeading(line)).toMatchObject({ kind, depends: true });
+  });
+
+  it.each([
+    'Claims 1 to 10 remain pending.',
+    'Reference numerals in the claims are not limiting',
+    'Detailed description will be given below;',
+    'Claim of Priority',
+    'Claims priority to US 12/345,678',
+    'Brief Description of the Invention',
+    'Detailed Description of the Related Art',
+    'Bezugszeichen in den Ansprüchen sind nicht einschränkend',
+    'Detailed Description\t12',
+    'Patentansprüche ........ 7',
+  ])('no heading: %s', (line) => {
+    expect(matchHeading(line)).toBeNull();
+  });
+});
