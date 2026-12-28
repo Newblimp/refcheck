@@ -26,6 +26,12 @@ describe('textSigns', () => {
     });
     expect(textSigns(null, null, '').source).toBe('none');
   });
+
+  it('takes a sign within a range of the list as known, but asks for none', () => {
+    const t = textSigns(null, null, '18-22 rivets');
+    expect(signs(t.signs)).toEqual(['18', '22']);
+    expect(t.known.has('20')).toBe(true);
+  });
 });
 
 describe('checkFigures', () => {

@@ -401,6 +401,10 @@ LibreOffice, never with Word itself.
   **listed twice**. Terms compare on stems
 - `parseRefList` is liberal about the separator (`10 housing`, `12 - cover`, `14\tshaft`,
   `16: seal`, `18) flange`) and strict about one thing: the line must START with a sign
+- **One row may name several signs** (`8, 9 wheel`, `8/9`, `8 and 9`, `18-22 rivets`): an entry for each.
+  Its term cannot tell them apart, so "front wheel 8" agrees with it (`shared`, and `kind` in
+  `reconcile.ts`). What lies within a range counts as listed but is never missed (`implied`). A number
+  that belongs to the term stays there: `10 12 V battery`, `10 - 12 V supply`, `1 - 5/2-way valve`
 - The list is also **read into the extraction**: its multi-word terms apply to both buffers
   (see Multi-word Terms). The panel says so with an `ⓘ` note (information, not a finding)
 - Persisted under `rsc_reflist`; cleared by Reset all; restored by import Undo. On a large

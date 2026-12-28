@@ -51,14 +51,14 @@ export function textSigns(
   }
   // No text yet, but a list of signs is enough to label drawings with.
   const bySign = new Map<string, string>();
-  for (const e of parseRefList(listText).entries)
-    if (!bySign.has(e.sign)) bySign.set(e.sign, e.term);
+  const { entries } = parseRefList(listText);
+  for (const e of entries) if (!e.implied && !bySign.has(e.sign)) bySign.set(e.sign, e.term);
   const signs = [...bySign].map(([sign, term]) => ({ sign, term }));
   signs.sort((a, b) => compareSigns(a.sign, b.sign));
   return {
     source: signs.length ? 'list' : 'none',
     signs,
-    known: new Set(bySign.keys()),
+    known: new Set(entries.map((e) => e.sign)),
     claimsOnly: new Set(),
   };
 }
