@@ -75,6 +75,13 @@ const en = {
   coverTitle:
     'Glues a white box with the figure number over the label printed in the drawing. It follows the number beside it; the drawing underneath is not changed',
   coverHint: 'Draw a box over the printed label, or click where a label should stand · Esc stops',
+  arrow: 'Direction arrow',
+  arrowTitle:
+    'An arrow that shows a direction, such as axial or radial, with a letter, a reference sign or nothing on it (D)',
+  arrowHint:
+    'Draw an arrow the way it is to point — or click for two at right angles · Shift keeps drawing · Esc stops',
+  arrowName: 'Type a letter or a reference sign for the arrow, or leave it empty · Enter',
+  arrowAria: 'Sign of the arrow; may be empty',
   patchAria: 'Text of the label',
   patchTurn: 'Turn the label',
   pagesOpen: 'Arrange pages',
@@ -257,6 +264,13 @@ const de: FigStrings = {
     'Klebt ein weißes Feld mit der Figurennummer über die Beschriftung in der Zeichnung. Es folgt der Nummer daneben; die Zeichnung darunter bleibt unverändert',
   coverHint:
     'Ein Feld über die gedruckte Beschriftung ziehen — oder dorthin klicken, wo eine stehen soll · Esc beendet',
+  arrow: 'Richtungspfeil',
+  arrowTitle:
+    'Ein Pfeil, der eine Richtung zeigt, etwa axial oder radial, mit Buchstabe, Bezugszeichen oder ohne beides (D)',
+  arrowHint:
+    'Einen Pfeil in seine Richtung ziehen — oder klicken für zwei im rechten Winkel · Umschalt zeichnet weiter · Esc beendet',
+  arrowName: 'Buchstabe oder Bezugszeichen des Pfeils eingeben oder leer lassen · Eingabe',
+  arrowAria: 'Zeichen des Pfeils; darf leer sein',
   patchAria: 'Text der Beschriftung',
   patchTurn: 'Beschriftung drehen',
   pagesOpen: 'Seiten ordnen',

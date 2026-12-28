@@ -1,6 +1,6 @@
 import { ROMAN_RE, compareSigns, isSignToken, romanToInt, signVal } from '../constants.ts';
 import { SEP, figNumbers } from './figureRefs.ts';
-import { CAP, arrowHead, printable, textWidth } from './geometry.ts';
+import { CAP, arrowHead, headBase, printable, textWidth } from './geometry.ts';
 import { usable } from './imageSheet.ts';
 import type { SignName } from './check.ts';
 import type { Box, Pt } from './geometry.ts';
@@ -762,10 +762,7 @@ function draw(
       const head = arrowHead(from, tip, size, Infinity);
       heads.push(head);
       // The line ends inside the head, or it would show beside the point.
-      path[path.length - 1] = {
-        x: (head[1].x + head[2].x) / 2,
-        y: (head[1].y + head[2].y) / 2,
-      };
+      path[path.length - 1] = headBase(head);
     }
 
   const big = size * CAPTION;

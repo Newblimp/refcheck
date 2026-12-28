@@ -5,7 +5,7 @@ import { boxesOverlap } from './geometry.ts';
 import { A4 } from './imageSheet.ts';
 import { patchAt, retype } from './relabel.ts';
 import type { Flow, Step } from './flow.ts';
-import type { Box, Pt } from './geometry.ts';
+import type { Axis, Box, Pt } from './geometry.ts';
 import type { SheetReading } from './readSheet.ts';
 import type { Caption, NewPatch, Patch } from './relabel.ts';
 
@@ -33,6 +33,9 @@ export interface FigLabel {
   /** The position was chosen by Distribute and nobody has moved it since, so
    *  connecting it may still trade it for a closer one. */
   auto: boolean;
+  /** It is the sign of this arrow, which shows a direction (axis.ts). Then `sign` may
+   *  be empty or any writing, and `auto` says that its place follows from the arrow. */
+  axis?: Axis;
 }
 
 export interface Sheet {
@@ -101,7 +104,8 @@ export const EMPTY_DOC: FigDoc = {
 export const PROSE_CHARS = 1200;
 
 /** Waiting for its leader line. */
-export const isLoose = (l: FigLabel): boolean => l.leader !== 'none' && l.tips.length === 0;
+export const isLoose = (l: FigLabel): boolean =>
+  l.leader !== 'none' && l.tips.length === 0 && !l.axis;
 
 export const findSheet = (doc: FigDoc, id: number | null): Sheet | undefined =>
   doc.sheets.find((s) => s.id === id);

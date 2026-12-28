@@ -10,7 +10,7 @@ import {
 } from '@testing-library/preact';
 import { extractData } from '../../logic/extract.ts';
 import { docOf, inkOf, labelOf, sheetOf } from '../../logic/figures/fixture.ts';
-import { maybe, q } from '../../test/helpers.ts';
+import { maybe, must, q } from '../../test/helpers.ts';
 import { Figures } from './Figures.tsx';
 import * as store from './store.ts';
 import type { ComponentProps } from 'preact';
@@ -764,6 +764,137 @@ describe('Figures: the pages of several files', () => {
   it('opens nothing for a single file', async () => {
     await setup();
     expect(screen.queryByText('Pages of the PDF')).toBeNull();
+  });
+});
+
+describe('Figures: arrows for directions', () => {
+  const aim = () => fireEvent.click(screen.getByText('Direction arrow'));
+  const field = () => screen.queryByLabelText('Sign of the arrow; may be empty');
+  /** Write on the arrow whose field is open. */
+  const name = (sign: string, end = 'Enter') => {
+    const f = q<HTMLInputElement>(document, '.fig-edit');
+    fireEvent.input(f, { target: { value: sign } });
+    fireEvent.keyDown(f, { key: end });
+  };
+  /** The arrows as "x,y→x,y" in sheet units. */
+  const arrows = () =>
+    [...document.querySelectorAll('.fig-page .fl:not(.ghost) .fl-axis')].map((a) =>
+      must(a.getAttribute('d'))
+        .slice(1)
+        .split('L')
+        .map((p) =>
+          p
+            .split(',')
+            .map((v) => Math.round(+v))
+            .join()
+        )
+        .join('→')
+    );
+  const signs = () =>
+    [...document.querySelectorAll('.fig-page .fl:not(.ghost)')].map(
+      (g) => maybe(g, 'text')?.textContent ?? '-'
+    );
+  const lines = (i: number) =>
+    must(document.querySelectorAll('.fig-page .fl')[i]).querySelectorAll('.fl-ink').length - 1;
+
+  it('puts two at right angles with a click, and asks for their signs in turn', async () => {
+    await setup();
+    aim();
+    expect(q(document, '.fig-hint').textContent).toContain('Draw an arrow');
+    click(100, 700);
+    expect(arrows()).toEqual(['100,700→170,700', '100,700→100,630']);
+    name('A');
+    expect(field()).toBeInTheDocument();
+    name('R');
+    expect(field()).toBeNull();
+    expect(signs()).toEqual(['A', 'R']);
+    expect([lines(0), lines(1)]).toEqual([0, 0]);
+    // Letters are no reference signs, so the list has nothing to say about them.
+    expect(screen.queryByText(/Not in the description/)).toBeNull();
+    // And the next sign is where it was.
+    expect(q(document, '.fig-chip b').textContent).toBe('10');
+  });
+
+  it('draws one, with a reference sign and its leader line', async () => {
+    await setup();
+    key('d');
+    drag([100, 700], [220, 640]);
+    expect(arrows()).toEqual(['100,700→220,640']);
+    name('12');
+    expect(signs()).toEqual(['12']);
+    expect(lines(0)).toBe(1);
+    expect(screen.getByText('1 of 4 signs placed')).toBeInTheDocument();
+    key('n');
+    expect(lines(0)).toBe(0);
+    key('a');
+    expect(lines(0)).toBe(1);
+  });
+
+  it('needs no sign, and takes no other than the font has', async () => {
+    await setup();
+    aim();
+    click(100, 700);
+    name('Ω');
+    expect(q(document, '.fig-edit')).toHaveAttribute('aria-invalid', 'true');
+    name('', 'Escape');
+    expect(field()).toBeNull(); // nor does it ask for the second one then
+    expect(signs()).toEqual(['-', '-']);
+    key('Enter');
+    name('z');
+    expect(signs()).toEqual(['z', '-']);
+    key('Enter');
+    name('');
+    expect(signs()).toEqual(['-', '-']);
+  });
+
+  it('is moved with those that start where it does, turned, nudged and taken off', async () => {
+    await setup();
+    aim();
+    click(100, 700);
+    name('A');
+    name('R');
+    const part = (i: number, sel: string) =>
+      q(must(document.querySelectorAll('.fig-page .fl')[i]) as unknown as ParentNode, sel);
+    drag([130, 700], [160, 690], part(0, '.fl-axis'));
+    expect(arrows()).toEqual(['130,690→200,690', '130,690→130,620']);
+    drag([200, 690], [190, 740], part(0, '[data-axis="1"]'));
+    expect(arrows()).toEqual(['130,690→190,740', '130,690→130,620']);
+    key('ArrowRight', { shiftKey: true });
+    expect(arrows()).toEqual(['132,690→192,740', '132,690→132,620']);
+    key('Delete');
+    expect(arrows()).toEqual(['132,690→132,620']);
+    key('z', { ctrlKey: true });
+    expect(arrows()).toHaveLength(2);
+    // What came back is no sign to be placed.
+    expect(q(document, '.fig-chip b').textContent).toBe('10');
+  });
+
+  it('keeps on drawing with Shift, and stops with Escape', async () => {
+    await setup();
+    aim();
+    click(100, 700, { shiftKey: true });
+    name('', 'Escape');
+    click(300, 700);
+    name('', 'Escape');
+    expect(arrows()).toHaveLength(4);
+    aim();
+    key('Escape');
+    click(400, 700);
+    expect(arrows()).toHaveLength(4);
+  });
+
+  it('has a leader line pulled from its sign, and loses it on the way back', async () => {
+    await setup();
+    aim();
+    drag([100, 700], [200, 700]);
+    name('A');
+    drag([206, 712], [150, 700], q(document, '.fig-page [data-link]'));
+    expect(lines(0)).toBe(1);
+    const at = q(document, '.fig-page .fl text');
+    drag([150, 700], [Number(at.getAttribute('x')), 700], q(document, '[data-tip="0"]'));
+    expect(lines(0)).toBe(0);
+    // Without its line it wants none either, unlike a number.
+    expect(document.querySelector('.fl.loose')).toBeNull();
   });
 });
 

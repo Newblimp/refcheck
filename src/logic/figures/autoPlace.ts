@@ -5,6 +5,7 @@ import {
   leaderLine,
   pathHitsBox,
   pathOf,
+  pathThrough,
   pathsCross,
   sheetScale,
 } from './geometry.ts';
@@ -223,7 +224,7 @@ export interface Surroundings {
 export const sizeOn = (sheet: Pick<Sheet, 'w' | 'h'>, size: number): number =>
   size * sheetScale(sheet.w, sheet.h);
 
-/** The leaders of a label already on the sheet. Kept, because a preview asks for
+/** The leaders of a label already on the sheet, and the arrow it is on. Kept, because a preview asks for
  *  them a few hundred times per pointer move and labels are never modified. */
 const drawn = new WeakMap<FigLabel, { size: number; paths: Path[] }>();
 function leadersOf(l: FigLabel, size: number): Path[] {
@@ -234,6 +235,7 @@ function leadersOf(l: FigLabel, size: number): Path[] {
         l.leader === 'none' ? null : leaderLine(l.sign, l, size, t, l.leader === 'arrow');
       return line ? [pathOf(line)] : [];
     });
+    if (l.axis) paths.push(pathThrough(l.axis));
     known = { size, paths };
     drawn.set(l, known);
   }
@@ -255,7 +257,7 @@ function leaderCost(s: Surroundings, at: Pt, sign: string, target: Pt, limit = I
   return cost;
 }
 
-const onPaper = (b: Box, sheet: { w: number; h: number }, margin: number): boolean =>
+export const onPaper = (b: Box, sheet: { w: number; h: number }, margin: number): boolean =>
   b.x0 >= margin && b.y0 >= margin && b.x1 <= sheet.w - margin && b.y1 <= sheet.h - margin;
 
 /** Clear of ink, labels, leader lines and the edge of the sheet. */
@@ -396,7 +398,7 @@ export interface Connection {
  * the leaders run right across the drawing.
  */
 export function connectParked(s: Surroundings, label: FigLabel, target: Pt): Connection {
-  const parked = s.labels.filter((l) => l.auto && l.tips.length === 0);
+  const parked = s.labels.filter((l) => l.auto && !l.axis && !l.tips.length);
   const fixed: Surroundings = { ...s, labels: s.labels.filter((l) => !parked.includes(l)) };
   const cost = (p: Pt, limit?: number) => {
     const d = dist(p, target);

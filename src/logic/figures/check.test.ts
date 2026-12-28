@@ -43,6 +43,18 @@ describe('checkFigures', () => {
     expect(c.total).toBe(3);
   });
 
+  it('takes the sign of an arrow for one only when it is one', () => {
+    const axis = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+    ] as [{ x: number; y: number }, { x: number; y: number }];
+    const on = ['', 'A', 'X', '12', '99'].map((sign) => labelOf({ sign, axis, leader: 'line' }));
+    const c = checkFigures(text, addLabels(docOf({}), 1, on));
+    expect(signs(c.placed)).toEqual(['12']);
+    expect(signs(c.unknown)).toEqual(['99']);
+    expect(c.loose).toBe(0);
+  });
+
   it('does not ask for a sign the drafter set aside, but still counts it once placed', () => {
     let doc = toggleSkip(docOf({}), '14');
     let c = checkFigures(text, doc);

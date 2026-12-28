@@ -1,11 +1,11 @@
-import { compareSigns } from '../constants.ts';
+import { compareSigns, isSignToken } from '../constants.ts';
 import { buildRefList } from '../reflist.ts';
 import { parseRefList } from '../refListParse.ts';
 import { signsForSheet } from './figureRefs.ts';
 import { stepSigns } from './flow.ts';
 import { isLoose } from './model.ts';
 import type { ExtractResult } from '../extract.ts';
-import type { FigDoc, Sheet } from './model.ts';
+import type { FigDoc, FigLabel, Sheet } from './model.ts';
 
 // ── FIGURES AGAINST THE TEXT ─────────────────────────────────────────────────
 // The two questions the figure editor answers all the time rather than at the
@@ -104,8 +104,11 @@ export function checkFigures(text: TextSigns, doc: FigDoc): FigureCheck {
   for (const sheet of doc.sheets) {
     const here = new Map<string, Placement>();
     loose += sheet.labels.filter(isLoose).length;
+    // An arrow for a direction may have no sign, or a letter that is none.
+    const isSign = (l: FigLabel) =>
+      !l.axis || text.known.has(l.sign) || (/^\d/.test(l.sign) && isSignToken(l.sign));
     const marks = [
-      ...sheet.labels,
+      ...sheet.labels.filter(isSign),
       ...(sheet.flow?.charts ?? []).flatMap((steps) => {
         const signs = stepSigns(steps);
         return steps.map((s, i) => ({ id: s.id, sign: signs[i] ?? '', term: '' }));

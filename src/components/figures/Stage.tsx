@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { JSX } from 'preact';
+import { axesAt, dragArrow, drawArrow } from '../../logic/figures/axis.ts';
 import { inBox, labelBox, printable } from '../../logic/figures/geometry.ts';
 import { layoutPatch } from '../../logic/figures/relabel.ts';
 import { asSign } from '../../logic/figures/typeSign.ts';
@@ -8,7 +9,7 @@ import { FlowView } from './FlowView.tsx';
 import { LabelView } from './LabelView.tsx';
 import { PatchView, corners } from './PatchView.tsx';
 import type { FlowLayout } from '../../logic/figures/flow.ts';
-import type { Box, Pt } from '../../logic/figures/geometry.ts';
+import type { Axis, Box, Pt } from '../../logic/figures/geometry.ts';
 import type { FigLabel, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
 import type { NewPatch, Patch } from '../../logic/figures/relabel.ts';
 import type { FigStrings } from '../../figureText.ts';
@@ -67,7 +68,8 @@ export interface StageProps {
   picked: boolean;
   onSelect: (id: number | null) => void;
   editing: number | null;
-  onEdit: (id: number | null) => void;
+  /** null: done with the one being written, and `on` to the next if there is one. */
+  onEdit: (id: number | null, on?: boolean) => void;
   onRename: (id: number, sign: string) => void;
   onDropSign: (sign: string, at: Pt) => void;
   /** Set while a figure label is to be glued on: what a click or a box drawn there
@@ -76,6 +78,11 @@ export interface StageProps {
   onGlue: (p: NewPatch) => void;
   onEditPatch: (id: number, change: Partial<NewPatch>) => void;
   onWrite: (id: number, text: string) => void;
+  /** Arrows that show a direction are being drawn; that is all a press does then. */
+  aiming: boolean;
+  onAim: (axes: Axis[], keep: boolean) => void;
+  /** Arrows at another place, with their signs. */
+  onMoved: (labels: FigLabel[]) => void;
   /** Sign pointed at in the list. */
   hot: string | null;
   bad: Set<string>;
@@ -92,8 +99,12 @@ type Gesture =
   | { k: 'cover'; from: Pt }
   | { k: 'patch'; id: number; from: Pt }
   | { k: 'corner'; id: number; i: number }
+  | { k: 'aim'; from: Pt }
+  | { k: 'axis'; id: number; part: 0 | 1 | null; from: Pt }
   | { k: 'pan'; left: number; top: number; step: number };
 
+/** Pixels from the origin of an arrow that still mean it. */
+const REACH = 9;
 /** Pixels the pointer may tremble before a click becomes a drag. */
 const SLOP = 4;
 const DOUBLE_MS = 400;
@@ -124,7 +135,9 @@ function remember(key: string, canvas: HTMLCanvasElement) {
 //   double-click a number   change it
 //
 // A figure label glued over the printed one is moved, stretched by its corners and
-// changed the same way, and drawn as a box in the first place.
+// changed the same way, and drawn as a box in the first place. An arrow for a direction
+// is drawn from its tail to its tip, or put with a click, two at right angles; taken by
+// an end it turns, taken in between it moves, with all that start at the same point.
 //
 // With nothing armed a drag moves the sheet, as the middle button always does.
 //
@@ -140,7 +153,7 @@ export function Stage(props: StageProps) {
 
   const [room, setRoom] = useState({ w: 800, h: 600 });
   const [preview, setPreview] = useState<Proposal | null>(null);
-  const [draft, setDraft] = useState<FigLabel | null>(null);
+  const [draft, setDraft] = useState<FigLabel[]>([]);
   const [glued, setGlued] = useState<Patch | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -305,7 +318,9 @@ export function Stage(props: StageProps) {
   const gesture = useRef<{ g: Gesture; x: number; y: number; moved: boolean } | null>(null);
   const lastClick = useRef({ id: -1, at: 0 });
   const labelAt = (p: Pt) =>
-    [...sheet.labels].reverse().find((l) => inBox(p, labelBox(l.sign, l, size, size * 0.3)));
+    [...sheet.labels]
+      .reverse()
+      .find((l) => l.sign && inBox(p, labelBox(l.sign, l, size, size * 0.3)));
 
   /** Kept for a chip that comes back while the pointer rests. */
   const chipAt = useRef('');
@@ -326,6 +341,7 @@ export function Stage(props: StageProps) {
     const tip = el.getAttribute('data-tip');
     const patch = Number(el.closest('[data-patch]')?.getAttribute('data-patch') ?? NaN);
     const corner = el.getAttribute('data-corner');
+    const axis = el.getAttribute('data-axis');
     const pan = (): Gesture => ({
       k: 'pan',
       left: scroller.current?.scrollLeft ?? 0,
@@ -335,6 +351,9 @@ export function Stage(props: StageProps) {
     let g: Gesture;
     if (e.button === 1) g = pan();
     else if (props.cover) g = { k: 'cover', from: p };
+    else if (props.aiming) g = { k: 'aim', from: p };
+    else if (l && axis !== null)
+      g = { k: 'axis', id, part: axis === '' ? null : axis === '1' ? 1 : 0, from: p };
     else if (l && tip !== null) g = { k: 'tip', id, i: Number(tip) };
     else if (l && el.hasAttribute('data-link')) g = { k: 'link', id };
     else if (l) g = { k: 'label', id, dx: l.x - p.x, dy: l.y - p.y };
@@ -372,6 +391,14 @@ export function Stage(props: StageProps) {
     const next = { ...it, box: between(from) };
     const to = fixed(layoutPatch(sheet.figs, next).box);
     return { ...next, box: moved(next.box, from.x - to.x, from.y - to.y) };
+  }
+
+  /** The arrows a gesture leaves at `p`. */
+  function outcomeAimed(g: Gesture, p: Pt): FigLabel[] {
+    if (g.k === 'axis') return dragArrow(sheet, size, g.id, g.part, [g.from, p], REACH / z);
+    if (g.k !== 'aim') return [];
+    const axis = drawArrow(sheet.labels, g.from, p, REACH / z);
+    return [{ id: -1, sign: '', term: '', ...p, tips: [], leader: 'none', auto: true, axis }];
   }
 
   /** The label a gesture produces at `p` — shown while dragging, kept on release. */
@@ -417,14 +444,15 @@ export function Stage(props: StageProps) {
       scroller.current.scrollTop = cur.g.top - (e.clientY - cur.y);
       return;
     }
-    setDraft(outcome(cur.g, toPage(e)));
+    const one = outcome(cur.g, toPage(e));
+    setDraft(one ? [one] : outcomeAimed(cur.g, toPage(e)));
     setGlued(outcomeGlued(cur.g, toPage(e)));
   }
 
   function onPointerUp(e: JSX.TargetedPointerEvent<SVGSVGElement>) {
     const cur = gesture.current;
     gesture.current = null;
-    setDraft(null);
+    setDraft([]);
     setGlued(null);
     if (!cur) return;
     const p = toPage(e);
@@ -442,6 +470,8 @@ export function Stage(props: StageProps) {
         else if (e.button === 0) props.onSelect(null);
       } else if (g.k === 'cover') {
         if (props.cover) props.onGlue(props.cover(p));
+      } else if (g.k === 'aim') {
+        props.onAim(axesAt(p, size), e.shiftKey);
       } else {
         const twice =
           lastClick.current.id === g.id && e.timeStamp - lastClick.current.at < DOUBLE_MS;
@@ -459,6 +489,16 @@ export function Stage(props: StageProps) {
       return;
     }
     if (g.k === 'pan') return;
+    if (g.k === 'aim' || g.k === 'axis') {
+      const arrows = outcomeAimed(g, p);
+      if (g.k === 'aim')
+        return props.onAim(
+          arrows.flatMap((l) => (l.axis ? [l.axis] : [])),
+          e.shiftKey
+        );
+      props.onMoved(arrows);
+      return props.onSelect(g.id);
+    }
     const made = outcomeGlued(g, p);
     if (made && g.k === 'cover') {
       const { id: _, ...patch } = made;
@@ -483,14 +523,15 @@ export function Stage(props: StageProps) {
 
   const cancel = () => {
     gesture.current = null;
-    setDraft(null);
+    setDraft([]);
     setGlued(null);
     quiet();
   };
 
   // ── Drawing ──
   const shown = sheet.labels.map((l) => {
-    if (draft?.id === l.id) return draft;
+    const now = draft.find((d) => d.id === l.id);
+    if (now) return now;
     if (preview?.swap?.id === l.id) return { ...l, ...preview.swap.at };
     return l;
   });
@@ -518,8 +559,8 @@ export function Stage(props: StageProps) {
   const beside = chosenBox
     ? { left: ((chosenBox.x0 + chosenBox.x1) / 2) * z, top: chosenBox.y0 * z - 8 }
     : chosen && { left: chosen.x * z, top: (chosen.y - size * 0.8) * z };
-  const back = () => {
-    props.onEdit(null);
+  const back = (on = false) => {
+    props.onEdit(null, on);
     scroller.current?.focus({ preventScroll: true });
   };
 
@@ -530,7 +571,7 @@ export function Stage(props: StageProps) {
         {busy && <div className="fig-busy">{t.loading}</div>}
         <svg
           ref={svg}
-          className={props.cover ? 'covering' : armed ? 'armed' : ''}
+          className={props.cover || props.aiming ? 'covering' : armed ? 'armed' : ''}
           viewBox={`0 0 ${sheet.w} ${sheet.h}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -575,20 +616,31 @@ export function Stage(props: StageProps) {
               />
             )
           )}
-          {draft && !sheet.labels.some((l) => l.id === draft.id) && (
-            <LabelView label={draft} size={size} zoom={z} ghost />
-          )}
-          {ghost && !draft && <LabelView label={ghost} size={size} zoom={z} ghost />}
+          {draft
+            .filter((d) => !sheet.labels.some((l) => l.id === d.id))
+            .map((d) => (
+              <LabelView key={d.id} label={d} size={size} zoom={z} ghost />
+            ))}
+          {ghost && !draft.length && <LabelView label={ghost} size={size} zoom={z} ghost />}
         </svg>
         {editLabel ? (
           <SignInput
             key={editLabel.id}
             t={t}
             sign={editLabel.sign}
-            style={{ left: editLabel.x * z, top: editLabel.y * z, fontSize: size * z }}
-            onDone={(sign) => {
-              if (sign && sign !== editLabel.sign) props.onRename(editLabel.id, sign);
-              back();
+            {...(editLabel.axis && { label: t.arrowAria, parse: asWriting })}
+            style={{
+              left: editLabel.x * z,
+              top: editLabel.y * z,
+              fontSize: size * z,
+              // Or it hides the arrow it is about.
+              ...(editLabel.axis && { width: '2.6em' }),
+            }}
+            onDone={(sign, on) => {
+              const empty = !sign && !editLabel.axis;
+              if (sign !== null && !empty && sign !== editLabel.sign)
+                props.onRename(editLabel.id, sign);
+              back(on);
             }}
           />
         ) : written ? (
@@ -613,7 +665,7 @@ export function Stage(props: StageProps) {
           beside &&
           selected !== null &&
           props.picked &&
-          !draft &&
+          !draft.length &&
           !glued && (
             <div className="fig-bar" style={beside}>
               <button onClick={() => props.onEdit(selected)} title={t.edit} aria-label={t.edit}>
@@ -641,7 +693,7 @@ export function Stage(props: StageProps) {
       </div>
       {armed && (
         <div
-          className={`fig-chip${over ? ' on' : ''}`}
+          className={`fig-chip${over && editing === null ? ' on' : ''}`}
           style={{ transform: chipAt.current }}
           ref={chip}
           aria-hidden="true"
@@ -653,7 +705,7 @@ export function Stage(props: StageProps) {
   );
 }
 
-/** Writing for a glued label: anything the font has, or nothing at all. */
+/** Writing for a glued label, or on an arrow: anything the font has, or nothing at all. */
 const asWriting = (v: string): string | null =>
   printable(v).length === v.trim().length ? printable(v) : null;
 
@@ -672,8 +724,9 @@ interface SignInputProps {
   label?: string;
   /** What it makes of the text; null refuses it. */
   parse?: (v: string) => string | null;
-  /** The new sign, or null when it was given up. */
-  onDone: (sign: string | null) => void;
+  /** The new sign, or null when it was given up; and whether Enter or Tab ended it,
+   *  which goes on to the next field where several were opened. */
+  onDone: (sign: string | null, on: boolean) => void;
 }
 
 /** Changing a number in place. Enter or a click elsewhere keeps it, Esc does not;
@@ -683,11 +736,12 @@ export function SignInput(p: SignInputProps) {
   const [value, setValue] = useState(sign);
   const ref = useRef<HTMLInputElement | null>(null);
   const finished = useRef(false);
-  useEffect(() => ref.current?.select(), []);
-  const finish = (v: string | null) => {
+  // Before the next key: a second field opens while the drafter goes on typing.
+  useLayoutEffect(() => ref.current?.select(), []);
+  const finish = (v: string | null, on = false) => {
     if (finished.current) return; // leaving the field on Enter blurs it as well
     finished.current = true;
-    onDone(v);
+    onDone(v, on);
   };
   return (
     <input
@@ -702,7 +756,9 @@ export function SignInput(p: SignInputProps) {
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === 'Escape') finish(null);
-        if (e.key === 'Enter' && parse(value) !== null) finish(parse(value));
+        if ((e.key !== 'Enter' && e.key !== 'Tab') || parse(value) === null) return;
+        e.preventDefault();
+        finish(parse(value), true);
       }}
     />
   );

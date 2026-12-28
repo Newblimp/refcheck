@@ -24,7 +24,8 @@ list, and click the elements to connect them. A sign that is not in the text yet
 spring`. Figure numbers and signs are read off scanned and handwritten drawings as well, on
 your own computer: no drawing is ever sent anywhere. It shows which signs of the text are on no figure yet, warns about signs the
 text does not contain, and exports the finished figures as one PDF with the original drawings
-untouched underneath. A **method flowchart** is added as a further sheet with a figure number of its
+untouched underneath. **Direction arrows** show what is axial and radial, or x and y: draw one, or click
+for two at right angles, and give them letters, reference signs with leader lines, or nothing. A **method flowchart** is added as a further sheet with a figure number of its
 own: one box per step with its Roman numeral, joined by arrows or plain lines. Say which step
 follows which, and it draws itself. Sub-steps such as I.1 and I.2 stand inside the larger box of step I, as mere boxes or connected as well. Two flowcharts can share a sheet, each with its own figure number.
 

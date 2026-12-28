@@ -5,6 +5,7 @@ import { FIG } from '../../figureText.ts';
 import { download } from '../../hooks/download.ts';
 import { useHotkeys } from '../../hooks/useHotkeys.ts';
 import { compareSigns } from '../../logic/constants.ts';
+import { dragArrow, leadTo, nameArrow, newArrows } from '../../logic/figures/axis.ts';
 import { bestSpot, connectParked, distribute, sizeOn } from '../../logic/figures/autoPlace.ts';
 import { checkFigures, nextInQueue, sheetQueue, textSigns } from '../../logic/figures/check.ts';
 import { signsByFigure } from '../../logic/figures/figureRefs.ts';
@@ -49,10 +50,10 @@ import type { ComponentChildren } from 'preact';
 import type { FigStrings } from '../../figureText.ts';
 import type { Lang } from '../../logic/constants.ts';
 import type { ExtractResult } from '../../logic/extract.ts';
-import type { InkMap } from '../../logic/figures/autoPlace.ts';
+import type { InkMap, Surroundings } from '../../logic/figures/autoPlace.ts';
 import type { Placement, SignName } from '../../logic/figures/check.ts';
-import type { Pt } from '../../logic/figures/geometry.ts';
-import type { FigDoc, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
+import type { Axis, Pt } from '../../logic/figures/geometry.ts';
+import type { FigDoc, FigLabel, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
 import type { NewPatch } from '../../logic/figures/relabel.ts';
 import type { Typed } from '../../logic/figures/typeSign.ts';
 import type { FlowPanelProps, StepChange } from './FlowPanel.tsx';
@@ -77,9 +78,9 @@ export interface FiguresProps {
 }
 
 /** What the next click places, when the drafter has said so. `off` means they
- *  pressed Escape, `cover` that a figure label is next; null means they have not
+ *  pressed Escape, `cover` that a figure label is next, `aim` an arrow; null means they have not
  *  said, and the queue decides. */
-type Pick = { sign: string; term?: string } | { label: number } | 'off' | 'cover' | null;
+type Pick = { sign: string; term?: string } | { label: number } | 'off' | 'cover' | 'aim' | null;
 
 interface Notice {
   kind: 'ok' | 'warn' | 'error';
@@ -128,7 +129,8 @@ export function Figures(props: FiguresProps) {
   /** The sign placed last: the queue carries on after it. */
   const [last, setLast] = useState<string | null>(null);
   const [sel, setSel] = useState<{ id: number; picked: boolean } | null>(null);
-  const [editing, setEditing] = useState<number | null>(null);
+  /** The labels being written on: the first is open, the others follow. */
+  const [edits, setEdits] = useState<number[]>([]);
   const [hot, setHot] = useState<string | null>(null);
   const [busy, setBusy] = useState<'reading' | 'exporting' | null>(null);
   const [stepFocus, setStepFocus] = useState<{ id: number } | null>(null);
@@ -221,7 +223,7 @@ export function Figures(props: FiguresProps) {
     [sheet]
   );
   const armed = useMemo<Armed | null>(() => {
-    if (!sheet || sheet.flow || pick === 'off' || pick === 'cover') return null;
+    if (!sheet || sheet.flow || typeof pick === 'string') return null;
     const arm = (sign: string, term = names.get(sign) ?? ''): Armed => ({
       sign,
       term,
@@ -319,13 +321,14 @@ export function Figures(props: FiguresProps) {
     sheet && edit((d) => patchLabels(d, sheet.id, new Map([[id, patch]])));
   const onLink = (id: number, tip: Pt) => {
     const l = sheet?.labels.find((x) => x.id === id);
-    if (!l) return;
+    if (!l?.sign) return;
     const first = l.tips.length === 0 || l.leader === 'none';
     onPatch(id, {
       tips: l.leader === 'none' ? [tip] : [...l.tips, tip],
       leader: first ? drawnLeader : l.leader,
       auto: false,
     });
+    if (l.axis) return setSel({ id, picked: true });
     advance(l.sign, id, false);
   };
   const onRemove = (id: number) => {
@@ -334,12 +337,44 @@ export function Figures(props: FiguresProps) {
     setSel(null);
     if (pick && typeof pick !== 'string' && 'label' in pick) setPick(null);
   };
-  const onRename = (id: number, sign: string) => onPatch(id, { sign, term: names.get(sign) ?? '' });
+  const onRename = (id: number, sign: string) => {
+    const term = names.get(sign) ?? '';
+    const l = sheet?.labels.find((x) => x.id === id);
+    onPatch(id, l?.axis ? nameArrow(around(l), l, sign, term) : { sign, term });
+  };
+  const onEdit = (id: number | null, on?: boolean) => {
+    const left = id !== null ? [id] : on ? edits.slice(1) : [];
+    setEdits(left);
+    if (left[0] !== undefined) setSel({ id: left[0], picked: true });
+  };
   const onSelect = (id: number | null) => {
     setSel(id === null ? null : { id, picked: true });
     // Clicking a number that still wants its line is asking to connect it.
     const l = loose.find((x) => x.id === id);
     if (l) setPick({ label: l.id });
+  };
+  // ── Arrows for directions ──
+  const around = (l?: FigLabel): Surroundings => ({
+    sheet: sheet ?? { w: 0, h: 0 },
+    ink: sheetInk,
+    size,
+    labels: (sheet?.labels ?? []).filter((x) => x !== l),
+  });
+  const onAim = (axes: Axis[], keep: boolean) => {
+    if (!sheet) return;
+    const next = edit((d) => addLabels(d, sheet.id, newArrows(sheet, size, axes)));
+    if (!keep) setPick(null);
+    // What to write on them is asked at once, one after the other; nothing is an answer.
+    const ids = axes.map((_, i) => next.seq - axes.length + 1 + i);
+    setSel({ id: ids[0] ?? 0, picked: true });
+    setEdits(ids);
+  };
+  const onMoved = (labels: FigLabel[]) =>
+    sheet && edit((d) => patchLabels(d, sheet.id, new Map(labels.map((l) => [l.id, l]))));
+  /** Draw arrows, or stop drawing them. */
+  const toggleAim = () => {
+    setSel(null);
+    setPick(pick === 'aim' ? null : 'aim');
   };
   // ── Figure labels over the printed ones ──
   const onGlue = (patches: NewPatch[]) => {
@@ -361,11 +396,17 @@ export function Figures(props: FiguresProps) {
   /** The number picked out by hand — not the one that was merely placed last. An
    *  arrow for the device and lines for its parts is the usual mix, and choosing
    *  the style of the next sign must not restyle the one before it. */
-  const picked = sel?.picked ? sheet?.labels.find((l) => l.id === sel.id) : undefined;
+  const picked = sel?.picked ? sheet?.labels.find((l) => l.id === sel.id && l.sign) : undefined;
   const setLeader = (leader: Leader) =>
     edit((d) =>
       picked && sheet
-        ? patchLabels(d, sheet.id, new Map([[picked.id, { leader }]]))
+        ? patchLabels(
+            d,
+            sheet.id,
+            new Map([
+              [picked.id, picked.axis ? leadTo(around(picked), picked, leader) : { leader }],
+            ])
+          )
         : { ...d, leader }
     );
   const setSize = (by: number) =>
@@ -394,7 +435,7 @@ export function Figures(props: FiguresProps) {
   const openSheet = useCallback((id: number) => {
     setCurrentId(id);
     setSel(null);
-    setEditing(null);
+    setEdits([]);
     setPick(null);
     setStepFocus(null);
     typed.current = null;
@@ -631,6 +672,7 @@ export function Figures(props: FiguresProps) {
     if (at && before && at !== before) {
       if (at.id !== sheet?.id) openSheet(at.id);
       const again = before.labels.filter((l) => {
+        if (l.axis) return false;
         const now = at.labels.find((x) => x.id === l.id);
         return !now || (isLoose(now) && !isLoose(l));
       });
@@ -641,7 +683,7 @@ export function Figures(props: FiguresProps) {
       }
     }
     setSel(null);
-    setEditing(null);
+    setEdits([]);
   };
   const onUndo = travel(figs.undo);
   const onRedo = travel(figs.redo);
@@ -666,7 +708,12 @@ export function Figures(props: FiguresProps) {
     }
     const nudge = (x: number, y: number) => {
       const l = sheet.labels.find((q) => q.id === sel?.id);
-      if (l) onPatch(l.id, { x: l.x + x * 2, y: l.y + y * 2, auto: false });
+      const by: Axis = [
+        { x: 0, y: 0 },
+        { x: x * 2, y: y * 2 },
+      ];
+      if (l?.axis) onMoved(dragArrow(sheet, size, l.id, null, by, 0));
+      else if (l) onPatch(l.id, { x: l.x + x * 2, y: l.y + y * 2, auto: false });
       const b = sheet.patches?.find((q) => q.id === sel?.id)?.box;
       if (b && sel) {
         const box = { x0: b.x0 + x * 2, y0: b.y0 + y * 2, x1: b.x1 + x * 2, y1: b.y1 + y * 2 };
@@ -702,7 +749,7 @@ export function Figures(props: FiguresProps) {
           return true;
         case 'Enter':
           if (el?.closest('button,[role=button]') || !sel) return false;
-          return (setEditing(sel.id), true);
+          return (onEdit(sel.id), true);
         case 'Backspace': {
           // While a number is being typed this corrects it, as anywhere else.
           const rest = typed.current?.text.slice(0, -1);
@@ -726,6 +773,7 @@ export function Figures(props: FiguresProps) {
         }
         return true;
       }
+      if (e.key === 'd') return (toggleAim(), true);
       const leader = LEADER_KEYS[e.key];
       return leader ? (setLeader(leader), true) : false;
     };
@@ -834,6 +882,7 @@ export function Figures(props: FiguresProps) {
   const mm = digitMm(chart?.size ?? doc.size);
   const nextSheet = doc.sheets[index + 1];
   const nextSource = nextSheet && sources.get(nextSheet.src);
+  const naming = !!sheet.labels.find((l) => l.id === edits[0])?.axis;
   const styleNow = picked?.leader ?? doc.leader;
 
   return shell(
@@ -901,6 +950,16 @@ export function Figures(props: FiguresProps) {
               title={t.coverTitle}
             >
               {t.cover}
+            </button>
+          )}
+          {!flow && (
+            <button
+              className="fig-all"
+              aria-pressed={pick === 'aim'}
+              onClick={toggleAim}
+              title={t.arrowTitle}
+            >
+              {t.arrow}
             </button>
           )}
           {reading.left > 0 && (
@@ -1006,8 +1065,8 @@ export function Figures(props: FiguresProps) {
           selected={sel?.id ?? null}
           picked={!!sel?.picked}
           onSelect={onSelect}
-          editing={editing}
-          onEdit={setEditing}
+          editing={edits[0] ?? null}
+          onEdit={onEdit}
           onRename={onRename}
           onDropSign={(sign, at) => {
             const next = edit((d) =>
@@ -1032,12 +1091,19 @@ export function Figures(props: FiguresProps) {
           onGlue={(p) => onGlue([p])}
           onEditPatch={onEditPatch}
           onWrite={(id, text) => edit((d) => writePatch(d, sheet.id, id, text))}
+          aiming={pick === 'aim'}
+          onAim={onAim}
+          onMoved={onMoved}
         />
         <div className="fig-hint" role="status">
           {flow ? (
             <span>{t.flowHint}</span>
           ) : pick === 'cover' ? (
             <span>{t.coverHint}</span>
+          ) : pick === 'aim' ? (
+            <span>{t.arrowHint}</span>
+          ) : naming ? (
+            <span>{t.arrowName}</span>
           ) : armed ? (
             <>
               <span>
