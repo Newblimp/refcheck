@@ -10,7 +10,7 @@ import type { SignEntry } from '../extract.ts';
 // It only ever ORDERS and SUGGESTS. Every sign stays available on every sheet,
 // so a wrong guess costs a keystroke and never hides anything.
 
-const NUM = '\\d{1,3}[a-z]?';
+export const NUM = '\\d{1,3}[a-z]?';
 export const SEP = `\\s*(?:,|;|&|${RANGE_DASHES}|\\b(?:${CONNECTOR_ALT})\\b)\\s*`;
 const mention = () =>
   new RegExp(

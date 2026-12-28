@@ -1,6 +1,6 @@
 import { ROMAN_RE, compareSigns, isSignToken, romanToInt, signVal } from '../constants.ts';
 import { SEP, figNumbers } from './figureRefs.ts';
-import { CAP, arrowHead, textWidth } from './geometry.ts';
+import { CAP, arrowHead, printable, textWidth } from './geometry.ts';
 import { usable } from './imageSheet.ts';
 import type { SignName } from './check.ts';
 import type { Box, Pt } from './geometry.ts';
@@ -233,12 +233,9 @@ export interface FlowLayout {
   captions: (Word & { size: number })[];
 }
 
-/** What is written below a chart: only what the embedded font has (ttf.ts). */
+/** What is written below a chart. */
 export function caption(figs: string): string {
-  const text = figs
-    .replace(/[–—]/g, '-')
-    .replace(/[^\w.,'′/() -]/g, '')
-    .trim();
+  const text = printable(figs);
   return text && `Fig. ${text}`;
 }
 

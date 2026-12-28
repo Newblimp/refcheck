@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { JSX } from 'preact';
-import { inBox, labelBox } from '../../logic/figures/geometry.ts';
+import { inBox, labelBox, printable } from '../../logic/figures/geometry.ts';
+import { layoutPatch } from '../../logic/figures/relabel.ts';
 import { asSign } from '../../logic/figures/typeSign.ts';
 import { renderSheet } from './engine.ts';
 import { FlowView } from './FlowView.tsx';
 import { LabelView } from './LabelView.tsx';
+import { PatchView, corners } from './PatchView.tsx';
 import type { FlowLayout } from '../../logic/figures/flow.ts';
-import type { Pt } from '../../logic/figures/geometry.ts';
+import type { Box, Pt } from '../../logic/figures/geometry.ts';
 import type { FigLabel, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
+import type { NewPatch, Patch } from '../../logic/figures/relabel.ts';
 import type { FigStrings } from '../../figureText.ts';
 import type { FigSource } from './engine.ts';
 
@@ -67,6 +70,12 @@ export interface StageProps {
   onEdit: (id: number | null) => void;
   onRename: (id: number, sign: string) => void;
   onDropSign: (sign: string, at: Pt) => void;
+  /** Set while a figure label is to be glued on: what a click or a box drawn there
+   *  makes of it. Nothing else can be done meanwhile. */
+  cover: ((where: Box | Pt) => NewPatch) | null;
+  onGlue: (p: NewPatch) => void;
+  onEditPatch: (id: number, change: Partial<NewPatch>) => void;
+  onWrite: (id: number, text: string) => void;
   /** Sign pointed at in the list. */
   hot: string | null;
   bad: Set<string>;
@@ -80,6 +89,9 @@ type Gesture =
   | { k: 'label'; id: number; dx: number; dy: number }
   | { k: 'tip'; id: number; i: number }
   | { k: 'link'; id: number }
+  | { k: 'cover'; from: Pt }
+  | { k: 'patch'; id: number; from: Pt }
+  | { k: 'corner'; id: number; i: number }
   | { k: 'pan'; left: number; top: number; step: number };
 
 /** Pixels the pointer may tremble before a click becomes a drag. */
@@ -111,6 +123,9 @@ function remember(key: string, canvas: HTMLCanvasElement) {
 //   drag a number / a tip   move it (a tip dropped on its number is removed)
 //   double-click a number   change it
 //
+// A figure label glued over the printed one is moved, stretched by its corners and
+// changed the same way, and drawn as a box in the first place.
+//
 // With nothing armed a drag moves the sheet, as the middle button always does.
 //
 // The state that changes at pointer speed (preview, drag) lives here and not in
@@ -126,6 +141,7 @@ export function Stage(props: StageProps) {
   const [room, setRoom] = useState({ w: 800, h: 600 });
   const [preview, setPreview] = useState<Proposal | null>(null);
   const [draft, setDraft] = useState<FigLabel | null>(null);
+  const [glued, setGlued] = useState<Patch | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
 
@@ -291,9 +307,11 @@ export function Stage(props: StageProps) {
   const labelAt = (p: Pt) =>
     [...sheet.labels].reverse().find((l) => inBox(p, labelBox(l.sign, l, size, size * 0.3)));
 
+  /** Kept for a chip that comes back while the pointer rests. */
+  const chipAt = useRef('');
   function moveChip(e: PointerEvent) {
-    if (chip.current)
-      chip.current.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 16}px)`;
+    chipAt.current = `translate(${e.clientX + 14}px, ${e.clientY + 16}px)`;
+    if (chip.current) chip.current.style.transform = chipAt.current;
   }
 
   /** Ctrl+click: one more element for the number just placed or selected. */
@@ -306,6 +324,8 @@ export function Stage(props: StageProps) {
     const id = Number(el.closest('[data-label]')?.getAttribute('data-label') ?? NaN);
     const l = sheet.labels.find((x) => x.id === id);
     const tip = el.getAttribute('data-tip');
+    const patch = Number(el.closest('[data-patch]')?.getAttribute('data-patch') ?? NaN);
+    const corner = el.getAttribute('data-corner');
     const pan = (): Gesture => ({
       k: 'pan',
       left: scroller.current?.scrollLeft ?? 0,
@@ -314,9 +334,12 @@ export function Stage(props: StageProps) {
     });
     let g: Gesture;
     if (e.button === 1) g = pan();
+    else if (props.cover) g = { k: 'cover', from: p };
     else if (l && tip !== null) g = { k: 'tip', id, i: Number(tip) };
     else if (l && el.hasAttribute('data-link')) g = { k: 'link', id };
     else if (l) g = { k: 'label', id, dx: l.x - p.x, dy: l.y - p.y };
+    else if (patch && corner !== null) g = { k: 'corner', id: patch, i: Number(corner) };
+    else if (patch) g = { k: 'patch', id: patch, from: p };
     else g = armed || addsLine(e) ? { k: 'new', from: p } : pan();
     if (e.button === 1) e.preventDefault(); // or the browser starts autoscrolling
     gesture.current = { g, x: e.clientX, y: e.clientY, moved: false };
@@ -324,9 +347,35 @@ export function Stage(props: StageProps) {
     quiet();
   }
 
+  /** The glued label a gesture produces at `p`. */
+  function outcomeGlued(g: Gesture, p: Pt): Patch | null {
+    const between = (a: Pt): Box => ({
+      x0: Math.min(a.x, p.x),
+      y0: Math.min(a.y, p.y),
+      x1: Math.max(a.x, p.x, Math.min(a.x, p.x) + 4),
+      y1: Math.max(a.y, p.y, Math.min(a.y, p.y) + 4),
+    });
+    if (g.k === 'cover') return props.cover && { id: -1, ...props.cover(between(g.from)) };
+    if (g.k !== 'patch' && g.k !== 'corner') return null;
+    const it = sheet.patches?.find((x) => x.id === g.id);
+    if (!it) return null;
+    const moved = (b: Box, dx: number, dy: number): Box => ({
+      x0: b.x0 + dx,
+      y0: b.y0 + dy,
+      x1: b.x1 + dx,
+      y1: b.y1 + dy,
+    });
+    if (g.k === 'patch') return { ...it, box: moved(it.box, p.x - g.from.x, p.y - g.from.y) };
+    // The opposite corner stays where it is, also where the text widens the box.
+    const fixed = (b: Box): Pt => corners(b)[(g.i + 2) % 4] ?? p;
+    const from = fixed(layoutPatch(sheet.figs, it).box);
+    const next = { ...it, box: between(from) };
+    const to = fixed(layoutPatch(sheet.figs, next).box);
+    return { ...next, box: moved(next.box, from.x - to.x, from.y - to.y) };
+  }
+
   /** The label a gesture produces at `p` — shown while dragging, kept on release. */
   function outcome(g: Gesture, p: Pt): FigLabel | null {
-    if (g.k === 'pan') return null;
     if (g.k === 'new') {
       if (!armed) return null;
       const target = labelAt(p);
@@ -341,6 +390,7 @@ export function Stage(props: StageProps) {
         auto: false,
       };
     }
+    if (g.k !== 'label' && g.k !== 'tip' && g.k !== 'link') return null;
     const l = sheet.labels.find((x) => x.id === g.id);
     if (!l) return null;
     if (g.k === 'label') return { ...l, x: p.x + g.dx, y: p.y + g.dy, auto: false };
@@ -354,7 +404,7 @@ export function Stage(props: StageProps) {
     const cur = gesture.current;
     if (!cur) {
       if (e.pointerType === 'touch') return; // a finger does not hover
-      const overLabel = (e.target as Element).closest('[data-label]');
+      const overLabel = (e.target as Element).closest('[data-label],[data-patch]');
       hover.current = armed && !overLabel ? { p: toPage(e), bare: e.altKey } : null;
       schedule();
       return;
@@ -368,12 +418,14 @@ export function Stage(props: StageProps) {
       return;
     }
     setDraft(outcome(cur.g, toPage(e)));
+    setGlued(outcomeGlued(cur.g, toPage(e)));
   }
 
   function onPointerUp(e: JSX.TargetedPointerEvent<SVGSVGElement>) {
     const cur = gesture.current;
     gesture.current = null;
     setDraft(null);
+    setGlued(null);
     if (!cur) return;
     const p = toPage(e);
     const { g, moved } = cur;
@@ -388,6 +440,8 @@ export function Stage(props: StageProps) {
       } else if (g.k === 'pan') {
         if (e.button === 0 && g.step) props.onStep(g.step);
         else if (e.button === 0) props.onSelect(null);
+      } else if (g.k === 'cover') {
+        if (props.cover) props.onGlue(props.cover(p));
       } else {
         const twice =
           lastClick.current.id === g.id && e.timeStamp - lastClick.current.at < DOUBLE_MS;
@@ -405,6 +459,16 @@ export function Stage(props: StageProps) {
       return;
     }
     if (g.k === 'pan') return;
+    const made = outcomeGlued(g, p);
+    if (made && g.k === 'cover') {
+      const { id: _, ...patch } = made;
+      return props.onGlue(patch);
+    }
+    if (g.k === 'cover') return;
+    if (made) {
+      props.onEditPatch(g.id, { box: made.box });
+      return props.onSelect(g.id);
+    }
     const l = sheet.labels.find((x) => x.id === g.id);
     const done = outcome(g, p);
     if (!l || !done) return;
@@ -412,13 +476,15 @@ export function Stage(props: StageProps) {
     if (g.k === 'label') props.onPatch(g.id, { x: done.x, y: done.y, auto: false });
     else if (g.k === 'link') {
       if (!onItself) props.onLink(g.id, p);
-    } else props.onPatch(g.id, { tips: onItself ? l.tips.filter((_, i) => i !== g.i) : done.tips });
+    } else if (g.k === 'tip')
+      props.onPatch(g.id, { tips: onItself ? l.tips.filter((_, i) => i !== g.i) : done.tips });
     if (g.k !== 'link') props.onSelect(g.id);
   }
 
   const cancel = () => {
     gesture.current = null;
     setDraft(null);
+    setGlued(null);
     quiet();
   };
 
@@ -440,8 +506,22 @@ export function Stage(props: StageProps) {
           auto: false,
         }
       : null;
+  const patches = (sheet.patches ?? []).map((p) => (glued?.id === p.id ? glued : p));
+  /** What is being changed in place, and what the buttons beside the selection are for:
+   *  a sign or a glued label, with the point it stands at. */
   const editLabel = sheet.labels.find((l) => l.id === editing);
+  const editPatch = patches.find((p) => p.id === editing);
+  const written = editPatch && layoutPatch(sheet.figs, editPatch);
   const chosen = selected === null ? undefined : sheet.labels.find((l) => l.id === selected);
+  const chosenPatch = patches.find((p) => p.id === selected);
+  const chosenBox = chosenPatch && layoutPatch(sheet.figs, chosenPatch).box;
+  const beside = chosenBox
+    ? { left: ((chosenBox.x0 + chosenBox.x1) / 2) * z, top: chosenBox.y0 * z - 8 }
+    : chosen && { left: chosen.x * z, top: (chosen.y - size * 0.8) * z };
+  const back = () => {
+    props.onEdit(null);
+    scroller.current?.focus({ preventScroll: true });
+  };
 
   return (
     <div className="fig-scroll" ref={scroller} tabIndex={0} aria-label={t.stageAria}>
@@ -450,7 +530,7 @@ export function Stage(props: StageProps) {
         {busy && <div className="fig-busy">{t.loading}</div>}
         <svg
           ref={svg}
-          className={armed ? 'armed' : ''}
+          className={props.cover ? 'covering' : armed ? 'armed' : ''}
           viewBox={`0 0 ${sheet.w} ${sheet.h}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -471,6 +551,15 @@ export function Stage(props: StageProps) {
             props.onDropSign(sign, toPage(e));
           }}
         >
+          {[...patches, ...(glued?.id === -1 ? [glued] : [])].map((p) => (
+            <PatchView
+              key={p.id}
+              patch={p}
+              figs={sheet.figs}
+              zoom={z}
+              selected={selected === p.id || p.id === -1}
+            />
+          ))}
           {props.flow && <FlowView layout={props.flow} active={props.activeStep} />}
           {shown.map((l) =>
             // The parked label a click would connect is drawn as the preview.
@@ -499,23 +588,48 @@ export function Stage(props: StageProps) {
             style={{ left: editLabel.x * z, top: editLabel.y * z, fontSize: size * z }}
             onDone={(sign) => {
               if (sign && sign !== editLabel.sign) props.onRename(editLabel.id, sign);
-              props.onEdit(null);
-              scroller.current?.focus({ preventScroll: true });
+              back();
+            }}
+          />
+        ) : written ? (
+          <SignInput
+            key={editPatch.id}
+            t={t}
+            sign={written.text}
+            label={t.patchAria}
+            parse={asWriting}
+            style={{
+              left: written.at.x * z,
+              top: written.at.y * z,
+              fontSize: Math.max(13, written.size * z),
+              width: '12em',
+            }}
+            onDone={(text) => {
+              if (text !== null && text !== written.text) props.onWrite(editPatch.id, text);
+              back();
             }}
           />
         ) : (
-          chosen &&
+          beside &&
+          selected !== null &&
           props.picked &&
-          !draft && (
-            <div
-              className="fig-bar"
-              style={{ left: chosen.x * z, top: (chosen.y - size * 0.8) * z }}
-            >
-              <button onClick={() => props.onEdit(chosen.id)} title={t.edit} aria-label={t.edit}>
+          !draft &&
+          !glued && (
+            <div className="fig-bar" style={beside}>
+              <button onClick={() => props.onEdit(selected)} title={t.edit} aria-label={t.edit}>
                 ✎
               </button>
+              {chosenPatch && (
+                <button
+                  onClick={() => props.onEditPatch(selected, turnedOn(chosenPatch))}
+                  title={t.patchTurn}
+                  aria-label={t.patchTurn}
+                >
+                  ↻
+                </button>
+              )}
               <button
-                onClick={() => props.onRemove(chosen.id)}
+                onClick={() => props.onRemove(selected)}
                 title={t.delete}
                 aria-label={t.delete}
               >
@@ -526,7 +640,12 @@ export function Stage(props: StageProps) {
         )}
       </div>
       {armed && (
-        <div className={`fig-chip${over ? ' on' : ''}`} ref={chip} aria-hidden="true">
+        <div
+          className={`fig-chip${over ? ' on' : ''}`}
+          style={{ transform: chipAt.current }}
+          ref={chip}
+          aria-hidden="true"
+        >
           <b>{armed.sign}</b> {armed.known ? armed.term : <em>{t.notInText}</em>}
         </div>
       )}
@@ -534,17 +653,33 @@ export function Stage(props: StageProps) {
   );
 }
 
+/** Writing for a glued label: anything the font has, or nothing at all. */
+const asWriting = (v: string): string | null =>
+  printable(v).length === v.trim().length ? printable(v) : null;
+
+/** A quarter turn on, about the middle. */
+function turnedOn({ box: b, turn }: Patch): Partial<NewPatch> {
+  const [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const [w, h] = [(b.y1 - b.y0) / 2, (b.x1 - b.x0) / 2];
+  const box = { x0: cx - w, y0: cy - h, x1: cx + w, y1: cy + h };
+  return { box, turn: ((turn + 90) % 360) as Patch['turn'] };
+}
+
 interface SignInputProps {
   t: FigStrings;
   sign: string;
   style: JSX.CSSProperties;
+  label?: string;
+  /** What it makes of the text; null refuses it. */
+  parse?: (v: string) => string | null;
   /** The new sign, or null when it was given up. */
   onDone: (sign: string | null) => void;
 }
 
 /** Changing a number in place. Enter or a click elsewhere keeps it, Esc does not;
  *  something that is no reference sign is not accepted, and shown as such. */
-export function SignInput({ t, sign, style, onDone }: SignInputProps) {
+export function SignInput(p: SignInputProps) {
+  const { sign, style, onDone, parse = asSign } = p;
   const [value, setValue] = useState(sign);
   const ref = useRef<HTMLInputElement | null>(null);
   const finished = useRef(false);
@@ -560,14 +695,14 @@ export function SignInput({ t, sign, style, onDone }: SignInputProps) {
       className="fig-edit"
       style={style}
       value={value}
-      aria-label={t.editAria(sign)}
-      aria-invalid={!asSign(value)}
+      aria-label={p.label ?? p.t.editAria(sign)}
+      aria-invalid={parse(value) === null}
       onInput={(e) => setValue(e.currentTarget.value)}
-      onBlur={() => finish(asSign(value))}
+      onBlur={() => finish(parse(value))}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === 'Escape') finish(null);
-        if (e.key === 'Enter' && asSign(value)) finish(asSign(value));
+        if (e.key === 'Enter' && parse(value) !== null) finish(parse(value));
       }}
     />
   );

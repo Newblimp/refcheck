@@ -15,13 +15,13 @@ export interface ExportGaps {
 const en = {
   emptyTitle: 'Put the reference signs on your figures',
   emptyBody:
-    'Drop a PDF or images here, paste a screenshot, or choose files. Everything stays on your computer.',
+    'Drop PDFs or images here, paste a screenshot, or choose files. Everything stays on your computer.',
   emptySteps: [
-    'Add the drawings',
+    'Add the drawings; from several PDFs, choose the pages to keep and their order',
     'Click an element — its number is placed beside it with a leader line, and the next sign is ready',
     'Export the finished figures as a PDF',
   ],
-  choose: 'Choose PDF or images',
+  choose: 'Choose PDFs or images',
   loading: 'Reading the file…',
   addMore: 'Add figures',
   addFlow: 'Method flowchart',
@@ -63,7 +63,39 @@ const en = {
   figsLbl: 'Fig.',
   figsHint:
     'The figure numbers on this sheet, e.g. "1" or "2a, 2b". Decides which signs the text describes here.',
-  removeSheet: (s: string) => `Remove ${s}`,
+  removeSheet: (s: string) => `Leave ${s} out`,
+  cover: 'Replace label',
+  coverTitle:
+    'Glues a white box with the figure number over the label printed in the drawing. It follows the number beside it; the drawing underneath is not changed',
+  coverHint: 'Draw a box over the printed label, or click where a label should stand · Esc stops',
+  patchAria: 'Text of the label',
+  patchTurn: 'Turn the label',
+  pagesOpen: 'Arrange pages',
+  pagesHint: 'Choose which pages of all files go into the PDF, and their order',
+  pagesLeft: (n: number) => `(${n} left out)`,
+  pagesTitle: 'Pages of the PDF',
+  pagesCount: (n: number, total: number) => `${n} of ${total} go into the PDF`,
+  pagesPick: (n: number) => `Choose from the ${n} page${n === 1 ? '' : 's'} left out`,
+  pagesDone: 'Done',
+  pagesOff: 'left out',
+  pagesGo: 'Open this page',
+  pagesAll: (name: string) => `Take in all pages of ${name}`,
+  pagesNone: (name: string) => `Leave out all pages of ${name}`,
+  pagesHide: (n: number) => `Hide the ${n} left out`,
+  pagesForget: (n: number) => `Remove the ${n} left out`,
+  pagesForgetHint: 'Takes them off this list too; undo brings them back',
+  pagesEarlier: 'Move forward',
+  pagesLater: 'Move back',
+  pagesHow: 'Click a page to leave it out or take it in; drag it to another place',
+  pagesKeys: 'arrow keys go through the pages, with Shift they move one · Ctrl+Z undoes',
+  disorder: 'The figures are not numbered 1, 2, 3 … in this order.',
+  renumberFigs: 'Renumber the figures',
+  renumberFigsHint:
+    'Numbers them as they stand here and glues a new label over each printed one that says otherwise. The text is not changed',
+  renumberWait: 'The figure numbers are still being read',
+  renumbered: (n: number) => `Figures renumbered; ${n} printed label${n === 1 ? '' : 's'} replaced`,
+  renumberBare: (figs: string[]) =>
+    `No printed label was found for ${figs.join(', ')}. If there is one, open the page and use “Replace label”.`,
   progress: (n: number, total: number) => `${n} of ${total} signs placed`,
   allPlaced: 'Every sign is on a figure',
   noText:
@@ -135,7 +167,7 @@ const en = {
   failed: (names: string[]) => `Could not be read: ${names.join(', ')}`,
   failedHint: 'PDF, PNG, JPEG, WebP, GIF and SVG work; password-protected PDFs and TIFF do not.',
   proseLeft: (n: number) => `${n} page${n === 1 ? '' : 's'} of text left out`,
-  proseAdd: 'Add anyway',
+  proseAdd: 'Choose pages',
   saveFailed:
     'The figures could not be saved in this browser — export them before closing this tab.',
   exported: (name: string) => `Exported ${name}`,
@@ -157,13 +189,13 @@ export type FigStrings = typeof en;
 const de: FigStrings = {
   emptyTitle: 'Bezugszeichen auf Ihre Figuren setzen',
   emptyBody:
-    'PDF oder Bilder hierher ziehen, einen Screenshot einfügen oder Dateien wählen. Alles bleibt auf Ihrem Rechner.',
+    'PDFs oder Bilder hierher ziehen, einen Screenshot einfügen oder Dateien wählen. Alles bleibt auf Ihrem Rechner.',
   emptySteps: [
-    'Zeichnungen hinzufügen',
+    'Zeichnungen hinzufügen; bei mehreren PDFs die Seiten und ihre Reihenfolge wählen',
     'Auf ein Element klicken — sein Bezugszeichen erscheint daneben mit Bezugslinie, das nächste ist bereit',
     'Fertige Figuren als PDF exportieren',
   ],
-  choose: 'PDF oder Bilder wählen',
+  choose: 'PDFs oder Bilder wählen',
   loading: 'Datei wird gelesen…',
   addMore: 'Figuren hinzufügen',
   addFlow: 'Ablaufdiagramm',
@@ -205,7 +237,42 @@ const de: FigStrings = {
   figsLbl: 'Fig.',
   figsHint:
     'Die Figurennummern auf diesem Blatt, z. B. „1“ oder „2a, 2b“. Bestimmt, welche Zeichen der Text hier beschreibt.',
-  removeSheet: (s) => `${s} entfernen`,
+  removeSheet: (s) => `${s} weglassen`,
+  cover: 'Beschriftung ersetzen',
+  coverTitle:
+    'Klebt ein weißes Feld mit der Figurennummer über die Beschriftung in der Zeichnung. Es folgt der Nummer daneben; die Zeichnung darunter bleibt unverändert',
+  coverHint:
+    'Ein Feld über die gedruckte Beschriftung ziehen — oder dorthin klicken, wo eine stehen soll · Esc beendet',
+  patchAria: 'Text der Beschriftung',
+  patchTurn: 'Beschriftung drehen',
+  pagesOpen: 'Seiten ordnen',
+  pagesHint: 'Wählen, welche Seiten aller Dateien ins PDF kommen und in welcher Reihenfolge',
+  pagesLeft: (n) => `(${n} weggelassen)`,
+  pagesTitle: 'Seiten des PDF',
+  pagesCount: (n, total) => `${n} von ${total} kommen ins PDF`,
+  pagesPick: (n) => `Aus ${n} weggelassenen Seite${n === 1 ? '' : 'n'} wählen`,
+  pagesDone: 'Fertig',
+  pagesOff: 'weggelassen',
+  pagesGo: 'Diese Seite öffnen',
+  pagesAll: (name) => `Alle Seiten von ${name} aufnehmen`,
+  pagesNone: (name) => `Alle Seiten von ${name} weglassen`,
+  pagesHide: (n) => `${n} weggelassene ausblenden`,
+  pagesForget: (n) => `${n} weggelassene entfernen`,
+  pagesForgetHint: 'Nimmt sie auch aus dieser Übersicht; Rückgängig holt sie zurück',
+  pagesEarlier: 'Nach vorn',
+  pagesLater: 'Nach hinten',
+  pagesHow: 'Seite anklicken, um sie wegzulassen oder aufzunehmen; ziehen, um sie zu verschieben',
+  pagesKeys:
+    'Pfeiltasten wählen eine Seite, mit Umschalt verschieben sie sie · Strg+Z macht rückgängig',
+  disorder: 'Die Figuren sind in dieser Reihenfolge nicht mit 1, 2, 3 … nummeriert.',
+  renumberFigs: 'Figuren neu nummerieren',
+  renumberFigsHint:
+    'Nummeriert sie, wie sie hier stehen, und klebt eine neue Beschriftung über jede gedruckte, die etwas anderes sagt. Der Text wird nicht geändert',
+  renumberWait: 'Die Figurennummern werden noch gelesen',
+  renumbered: (n) =>
+    `Figuren neu nummeriert; ${n} gedruckte Beschriftung${n === 1 ? '' : 'en'} ersetzt`,
+  renumberBare: (figs) =>
+    `Für ${figs.join(', ')} wurde keine gedruckte Beschriftung gefunden. Falls es eine gibt: Seite öffnen und „Beschriftung ersetzen“ wählen.`,
   progress: (n, total) => `${n} von ${total} Zeichen gesetzt`,
   allPlaced: 'Alle Zeichen sind auf den Figuren',
   noText:
@@ -278,7 +345,7 @@ const de: FigStrings = {
   failedHint:
     'Möglich sind PDF, PNG, JPEG, WebP, GIF und SVG; nicht passwortgeschützte PDFs und TIFF.',
   proseLeft: (n) => `${n} Textseite${n === 1 ? '' : 'n'} ausgelassen`,
-  proseAdd: 'Trotzdem hinzufügen',
+  proseAdd: 'Seiten wählen',
   saveFailed:
     'Die Figuren konnten in diesem Browser nicht gespeichert werden — vor dem Schließen des Tabs exportieren.',
   exported: (name) => `${name} exportiert`,
