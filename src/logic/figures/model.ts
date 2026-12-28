@@ -173,7 +173,8 @@ export function addFlow(doc: FigDoc, signs: string[]): FigDoc {
   const { w, h } = A4;
   const id = doc.seq + 1;
   const steps = newChart(doc, signs, id + 1);
-  const others = doc.sheets.flatMap((s) => s.flow ?? []);
+  // Drawn like the one before it.
+  const last = doc.sheets.flatMap((s) => s.flow ?? []).pop();
   const sheet: Sheet = {
     id,
     src: '',
@@ -186,7 +187,7 @@ export function addFlow(doc: FigDoc, signs: string[]): FigDoc {
     from: 'count',
     printed: [],
     labels: [],
-    flow: { arrows: others[others.length - 1]?.arrows ?? true, charts: [steps] },
+    flow: { arrows: true, ...last, charts: [steps] },
   };
   return { ...doc, sheets: count([...doc.sheets, sheet]), seq: id + steps.length };
 }
@@ -307,8 +308,9 @@ export function editSteps(
   return { ...next, seq };
 }
 
-export const setArrows = (doc: FigDoc, sheet: number, arrows: boolean): FigDoc =>
-  onSheet(doc, sheet, (s) => (s.flow ? { ...s, flow: { ...s.flow, arrows } } : s));
+/** Choose what joins the boxes of a flowchart, and whether sub-steps are joined. */
+export const setJoin = (doc: FigDoc, sheet: number, join: Partial<Omit<Flow, 'charts'>>): FigDoc =>
+  onSheet(doc, sheet, (s) => (s.flow ? { ...s, flow: { ...s.flow, ...join } } : s));
 
 /** Take a sign or a glued label off a sheet. */
 export const removeLabel = (doc: FigDoc, sheet: number, id: number): FigDoc =>

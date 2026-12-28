@@ -23,7 +23,7 @@ import {
   removeLabel,
   renumber,
   renumberFigs,
-  setArrows,
+  setJoin,
   setFigs,
   setOff,
   startHistory,
@@ -176,7 +176,7 @@ describe('flowcharts', () => {
   it('carry the numerals on where the text has none, and the choice of lines', () => {
     let d = addFlow(docOf(), []);
     expect(steps(d, 0)).toEqual(['I', 'II', 'III']);
-    d = addFlow(setArrows(d, d.sheets[0].id, false), []);
+    d = addFlow(setJoin(d, d.sheets[0].id, { arrows: false }), []);
     expect(steps(d, 1)).toEqual(['IV', 'V', 'VI']);
     expect(d.sheets[1].flow?.arrows).toBe(false);
   });
@@ -194,6 +194,14 @@ describe('flowcharts', () => {
     expect(figs(later)).toEqual(['1', '2', '3']);
     const fixed = addSheets(setFigs(d, d.sheets[0].id, '1'), [sheetOf()]);
     expect(fixed.sheets.map((s) => !!s.flow)).toEqual([true, false]);
+  });
+
+  it('join their sub-steps only when told to, and then the next flowchart does too', () => {
+    const d = addFlow(docOf(), ['I', 'I.1']);
+    expect(d.sheets[0].flow!.linked).toBeFalsy();
+    const next = addFlow(setJoin(d, d.sheets[0].id, { linked: true }), []);
+    expect(next.sheets.map((s) => s.flow?.linked)).toEqual([true, true]);
+    expect(next.sheets[1].flow!.arrows).toBe(true);
   });
 
   it('take sub-steps of the text into the box of their step', () => {
@@ -468,7 +476,7 @@ describe('amend', () => {
   it('does not take two states of a flowchart for one', () => {
     const start = addFlow(docOf({ unread: true }), []);
     const id = start.sheets[1].id;
-    let h = commit(startHistory(start), setArrows(start, id, false));
+    let h = commit(startHistory(start), setJoin(start, id, { arrows: false }));
     h = amend(h, (all) => applyReading(all, 1, reading(['4'])));
     expect(figs(h.now)).toEqual(['4', '5']);
     expect(h.now.sheets[1].flow?.arrows).toBe(false);

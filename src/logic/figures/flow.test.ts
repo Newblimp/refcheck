@@ -34,6 +34,9 @@ const plain = (n: number) => flow(...Array<null>(n).fill(null));
 const sheet = (charts: Step[][], { arrows = true, figs = '3', size = 14 } = {}) =>
   layoutFlow({ flow: { charts, arrows }, figs, ...A4 }, size);
 const chart = (steps: Step[], how = {}) => sheet([steps], how);
+/** With its sub-steps joined as well. */
+const linked = (steps: Step[]) =>
+  layoutFlow({ flow: { charts: [steps], arrows: true, linked: true }, figs: '3', ...A4 }, 14);
 /** The same steps with other ids, as the second flowchart of a sheet has them. */
 const second = (steps: Step[]): Step[] =>
   steps.map((s) => ({
@@ -391,8 +394,36 @@ describe('layoutFlow', () => {
     }
   });
 
+  it('stacks sub-steps in the box of their step as mere boxes, if not told otherwise', () => {
+    const steps = [{ id: 1 }, { id: 2, sub: true }, { id: 3, sub: true, after: [] }, { id: 4 }];
+    const l = chart(steps);
+    const box = (id: number) => l.boxes.find((b) => b.id === id)!.box;
+    expect(holds(box(1), box(2)) && holds(box(1), box(3))).toBe(true);
+    // One below the other, whatever they would follow if they were joined.
+    expect(box(3).x0).toBeCloseTo(box(2).x0);
+    expect(box(3).y0).toBeGreaterThan(box(2).y1);
+    // Only the steps are joined, and the box is smaller for it.
+    expect(l.links).toHaveLength(1);
+    expect(l.heads).toHaveLength(1);
+    const joined = linked(steps.map(({ after: _, ...x }) => x)).boxes[0].box;
+    expect(box(1).y1 - box(1).y0).toBeLessThan(joined.y1 - joined.y0);
+  });
+
+  it('puts many of them side by side in columns', () => {
+    const l = chart([
+      { id: 1 },
+      ...Array.from({ length: 24 }, (_, i) => ({ id: i + 2, sub: true })),
+    ]);
+    const [around, ...inner] = l.boxes;
+    expect(l.links).toEqual([]);
+    expect(new Set(inner.map((b) => Math.round(b.box.x0))).size).toBe(3);
+    expect(inner.every((b) => holds(around.box, b.box))).toBe(true);
+    expect(overlaps({ ...l, boxes: inner })).toBe(false);
+    expect(l.size).toBe(14);
+  });
+
   it('draws sub-steps in the box of their step, below its numeral', () => {
-    const l = chart([{ id: 1 }, { id: 2, sub: true }, { id: 3, sub: true }, { id: 4 }]);
+    const l = linked([{ id: 1 }, { id: 2, sub: true }, { id: 3, sub: true }, { id: 4 }]);
     const box = (id: number) => l.boxes.find((b) => b.id === id)!;
     expect(box(1).sign.text).toBe('I');
     for (const id of [2, 3]) {
@@ -439,7 +470,7 @@ describe('layoutFlow', () => {
     const { x0, x1, y0, y1 } = usable(A4.w, A4.h);
     const some = (own: number, ids: number[]) =>
       random(3) ? {} : { after: ids.filter((x) => x !== own && !random(3)) };
-    for (let round = 0; round < 300; round++) {
+    for (let round = 0; round < 400; round++) {
       const tops = Array.from({ length: 1 + random(5) }, (_, i) => 100 * (i + 1));
       const steps = tops.flatMap((id): Step[] => {
         const subs = Array.from({ length: random(3) ? random(6) : 0 }, (_, i) => id + i + 1);
@@ -448,7 +479,7 @@ describe('layoutFlow', () => {
           ...subs.map((x) => ({ id: x, sub: true, ...some(x, subs) })),
         ];
       });
-      const l = chart(steps);
+      const l = (round % 4 ? linked : chart)(steps);
       const what = JSON.stringify(steps);
       const inBox = (p: Pt, b: Box) =>
         p.x > b.x0 - 0.1 && p.x < b.x1 + 0.1 && p.y > b.y0 - 0.1 && p.y < b.y1 + 0.1;

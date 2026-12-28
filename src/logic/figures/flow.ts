@@ -29,6 +29,9 @@ export interface Flow {
   charts: Step[][];
   /** Arrows between the boxes, or plain lines. */
   arrows: boolean;
+  /** Whether sub-steps are joined as well. Otherwise they are just boxes in the box of
+   *  their step, one below the other. */
+  linked?: boolean;
 }
 
 /** Two short methods share a sheet; more would leave neither room to be read. */
@@ -382,6 +385,8 @@ const BAND = 1.9;
 const EDGE = 1.1;
 const SUB_GAP = 1.6;
 const SUB_ROWS = 10;
+/** Between sub-steps that nothing joins, either way. */
+const LOOSE = 0.8;
 /** Between two charts, at least: clearly more than between a chart and its caption. */
 const APART = 5;
 
@@ -570,14 +575,20 @@ function columns(heights: number[], n: number): Row[] {
 /** Only a plain sequence can go on in another column. */
 const isPlain = (a: Arrangement) => a.widest < 2 && !a.lanes.length;
 
-function measure(items: Item[], a: Arrangement, name: string, wanted: number): Chart {
+function measure(
+  items: Item[],
+  a: Arrangement,
+  name: string,
+  wanted: number,
+  aside = ASIDE
+): Chart {
   const heights = Array.from({ length: a.rows }, (_, r) =>
     Math.max(...items.filter((_, i) => a.places[i]?.row === r).map((x) => x.h))
   );
   const rows = columns(heights, wanted);
   const cols = (rows[rows.length - 1]?.col ?? 0) + 1;
-  const pitch = Math.max(BOX_W, ...items.map((x) => x.w)) + ASIDE;
-  const half = (a.widest * pitch - ASIDE) / 2;
+  const pitch = Math.max(BOX_W, ...items.map((x) => x.w)) + aside;
+  const half = (a.widest * pitch - aside) / 2;
   const across = 2 * half + (cols - 1) * pitch;
   const beside = (side: 1 | -1) =>
     LANE * Math.max(0, ...a.lanes.map((l) => (l.side === side ? l.lane + 1 : 0)));
@@ -601,7 +612,7 @@ const tall = (c: Chart, gap: number): number =>
   (c.name ? CAPTION_GAP + CAPTION * CAP : 0);
 
 /** The boxes of a chart, each with the chart that is in it, and how they are arranged. */
-function boxesOf(steps: Step[]): [Item[], Arrangement] {
+function boxesOf(steps: Step[], linked?: boolean): [Item[], Arrangement] {
   const signs = stepSigns(steps);
   const host = hosts(steps);
   const w = Math.max(BOX_W, ...signs.map((s) => textWidth(s, 1) + 2 * PAD));
@@ -612,24 +623,24 @@ function boxesOf(steps: Step[]): [Item[], Arrangement] {
       const own = { id: steps[i]?.id ?? 0, sign: signs[i] ?? '' };
       if (at !== null || !host.includes(i)) return { ...own, w, h: BOX_H, inner: null };
       const [subs, a] = within(i);
-      const inner = measure(subs, a, '', isPlain(a) ? Math.ceil(a.rows / SUB_ROWS) : 1);
+      const cols = isPlain(a) ? Math.ceil(a.rows / SUB_ROWS) : 1;
+      const inner = measure(subs, a, '', cols, linked ? ASIDE : LOOSE);
       return {
         ...own,
         // Alike on both sides, so that they stand below the numeral.
         w: inner.across + 2 * Math.max(inner.left, inner.right) + 2 * EDGE,
-        h: BAND + tall(inner, SUB_GAP) + EDGE,
+        h: BAND + tall(inner, linked ? SUB_GAP : LOOSE) + EDGE,
         inner,
       };
     });
-    return [
-      items,
-      arrange(
-        here.flatMap((i) => {
-          const { sub: _, ...s } = steps[i] ?? { id: 0 };
-          return [s];
-        })
-      ),
-    ];
+    const loose = at !== null && !linked;
+    const a = arrange(
+      here.map((i) => {
+        const { id = 0, after } = steps[i] ?? {};
+        return after && !loose ? { id, after } : { id };
+      })
+    );
+    return [items, loose ? { ...a, near: [] } : a];
   };
   return within(null);
 }
@@ -639,7 +650,7 @@ type Extent = [number, number];
 /** Draw a chart from `y` down, in the middle between `x0` and `x1`. */
 function draw(
   c: Chart,
-  arrows: boolean,
+  flow: Flow,
   size: number,
   gap: number,
   y: number,
@@ -745,7 +756,7 @@ function draw(
   }
 
   const heads: [Pt, Pt, Pt][] = [];
-  if (arrows)
+  if (flow.arrows)
     for (const path of paths) {
       const [from, tip] = path.slice(-2) as [Pt, Pt];
       const head = arrowHead(from, tip, size, Infinity);
@@ -769,7 +780,8 @@ function draw(
     const { x0, x1, y0 } = boxOf(i);
     if (!inner) return out;
     const room: Extent = [x0 + EDGE * size, x1 - EDGE * size];
-    const its = draw(inner, arrows, size, SUB_GAP * size, y0 + BAND * size, room);
+    const between = (flow.linked ? SUB_GAP : LOOSE) * size;
+    const its = draw(inner, flow, size, between, y0 + BAND * size, room);
     return {
       ...out,
       boxes: [...out.boxes, ...its.boxes],
@@ -842,7 +854,7 @@ export function layoutFlow({ flow, figs, w, h }: FlowSheet, size: number): FlowL
   // Every way to choose the columns of each chart.
   const choices = flow.charts.reduce<Chart[][]>(
     (all, steps, i) => {
-      const [items, a] = boxesOf(steps);
+      const [items, a] = boxesOf(steps, flow.linked);
       const max = isPlain(a) ? Math.min(MAX_COLS, a.rows) : 1;
       const name = caption(names[i] ?? '');
       const own = Array.from({ length: max }, (_, n) => measure(items, a, name, n + 1));
@@ -876,7 +888,7 @@ export function layoutFlow({ flow, figs, w, h }: FlowSheet, size: number): FlowL
   const drawn = charts.map((c, i) => {
     const [y0, y1] = ys[i] ?? tallY;
     const need = beside ? Math.max(...needs) : (needs[i] ?? 0);
-    return draw(c, flow.arrows, own, gap, y0 + (y1 - y0 - need) / 2, xs[i] ?? wideX);
+    return draw(c, flow, own, gap, y0 + (y1 - y0 - need) / 2, xs[i] ?? wideX);
   });
   return {
     size: own,

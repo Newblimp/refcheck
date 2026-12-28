@@ -499,7 +499,9 @@ unmounted (caret, scroll and undo survive), and the editor stays mounted behind 
   box, so no line ever leads into one. **The numeral says where a step stands**: typing `I.1` below step I
   puts it in, `III` takes it out. A numeral set by hand is kept without its step's (`.5`), so it follows when that is
   renumbered. Numerals of the text go into the box of their step (`addSigns`); without that step they stand by
-  themselves. In charts saved before there were sub-steps a `II.1` stays the box of its own it was. No third
+  themselves. **They are just boxes, stacked, unless the drafter has them connected** (`Flow.linked`; the choice shows
+  once there is a sub-step): then they follow each other as steps do, and only then have they a "follows" field.
+  In charts saved before there were sub-steps a `II.1` stays the box of its own it was. No third
   level: `I.1.1` is no sign
 - **Two flowcharts can share a sheet** (`Flow.charts`, `PER_SHEET`), each with its own steps and its own
   figure number out of the sheet's `figs` ("3, 4"; `chartFigs` counts on where one is missing).
@@ -873,7 +875,7 @@ file and one for the document.
 
 `npm run budget` (CI, after the build) measures gzipped transfer: **critical path 44.2 KB /
 50 KB** (index.html with inline CSS 5.9, entry chunk 30.7, vendor 7.4), **precached shell
-124.4 KB / 128 KB** (the ceiling was 120 before the page overview and the glued labels, 6.7 KB of the
+124.7 KB / 128 KB** (the ceiling was 120 before the page overview and the glued labels, 6.7 KB of the
 lazy Figures chunk), and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
 102 + its worker 394, pdf-lib 172). Ceilings, not targets.
 
@@ -932,7 +934,7 @@ Native ES modules: run through the dev/preview server, not from disk.
 
 ## Testing
 
-`npm test` runs **1373 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
+`npm test` runs **1377 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
 runs under `jsdom` (`environmentMatchGlobs` in `vite.config.ts`; `src/test/setup.ts` adds
 jest-dom and `matchMedia`/`clipboard` stubs). `build/` is included, so the plugins are
 tested too.
