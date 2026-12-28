@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { applyReading } from '../../logic/figures/model.ts';
+import { applyReading, kept } from '../../logic/figures/model.ts';
 import { greySheet } from './engine.ts';
 import { openReader } from './ocr.ts';
 import type { MutableRef } from 'preact/hooks';
 import type { History, Sheet } from '../../logic/figures/model.ts';
-import type { FigSource, ReadSheet } from './engine.ts';
+import type { FigSource } from './engine.ts';
 import type { Reader } from './ocr.ts';
 
 // ── useReading ───────────────────────────────────────────────────────────────
@@ -27,8 +27,8 @@ interface Options {
   sources: Map<string, FigSource>;
   current: number | null;
   learn: (change: (sheets: Sheet[]) => Sheet[]) => void;
-  /** Pages that turned out to be text, taken out again. */
-  onProse: (pages: ReadSheet[]) => void;
+  /** A page turned out to be text and was left out. */
+  onProse: () => void;
 }
 
 /** Two sheets at a time where there is a processor to spare for it. */
@@ -54,7 +54,8 @@ export function useReading(o: Options): ReadingState {
     const taken = new Set<number>();
     const next = (): Sheet | undefined => {
       if (gone.current) return undefined;
-      const open = now.current.live.current.now.sheets.filter((s) => s.unread && !taken.has(s.id));
+      const { sheets } = kept(now.current.live.current.now);
+      const open = sheets.filter((s) => s.unread && !taken.has(s.id));
       return open.find((s) => s.id === now.current.current) ?? open[0];
     };
     const work = async (reader: Reader) => {
@@ -68,15 +69,12 @@ export function useReading(o: Options): ReadingState {
               .catch(() => null)
           : null;
         const { live, learn, onProse } = now.current;
-        const { sheets } = live.current.now;
+        const { sheets } = kept(live.current.now);
         const its = sheets.find((s) => s.id === id);
         // Not one that somebody has already worked on, and not the last there is.
-        if (its && reading?.prose && !its.labels.length && sheets.length > 1) {
-          learn((all) => all.filter((s) => s.id !== id));
-          const { src, page, w, h, matrix, image, printed } = its;
-          const again = { src, page, w, h, matrix, image, printed, figs: '' };
-          onProse([{ sheet: again, chars: Infinity }]);
-        } else learn((all) => applyReading(all, id, reading));
+        const text = !!its && !!reading?.prose && !its.labels.length && sheets.length > 1;
+        learn((all) => applyReading(all, id, reading && { ...reading, prose: text }));
+        if (text) onProse();
       }
       reader.close();
     };

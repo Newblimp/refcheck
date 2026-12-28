@@ -1,10 +1,13 @@
 import { settle } from './captions.ts';
 import { figNumbers } from './figureRefs.ts';
 import { chartFigs, nextSign, signAfter, stepSigns, withSigns } from './flow.ts';
+import { boxesOverlap } from './geometry.ts';
 import { A4 } from './imageSheet.ts';
+import { patchAt, retype } from './relabel.ts';
 import type { Flow, Step } from './flow.ts';
 import type { Box, Pt } from './geometry.ts';
 import type { SheetReading } from './readSheet.ts';
+import type { Caption, NewPatch, Patch } from './relabel.ts';
 
 // ── FIGURE DOCUMENT ──────────────────────────────────────────────────────────
 // What the drafter has built: an ordered list of sheets, each with the signs
@@ -60,9 +63,18 @@ export interface Sheet {
   labels: FigLabel[];
   /** The steps of one method or two: this sheet is drawn from them (flow.ts). */
   flow?: Flow;
+  /** Left out of the PDF. It keeps its place among the others and what is on it. */
+  off?: boolean;
+  /** A page of text, which has no figure number to be counted. */
+  prose?: boolean;
+  /** The figure labels printed on it, as far as they were found … */
+  captions?: Caption[];
+  /** … and the ones glued over them (relabel.ts). */
+  patches?: Patch[];
 }
 
 export interface FigDoc {
+  /** Every page there is, in the order of the PDF — see kept(). */
   sheets: Sheet[];
   /** Font size on an A4 sheet, in points. */
   size: number;
@@ -98,6 +110,10 @@ export type NewSheet = Omit<Sheet, 'id' | 'labels'>;
 export type NewLabel = Omit<FigLabel, 'id'>;
 export type LabelPatch = Partial<Omit<FigLabel, 'id'>>;
 
+/** The document as it is worked on, checked and exported: without what was left out. */
+export const kept = (doc: FigDoc): FigDoc =>
+  doc.sheets.some((s) => s.off) ? { ...doc, sheets: doc.sheets.filter((s) => !s.off) } : doc;
+
 /**
  * Number the sheets nobody knows the number of by their neighbours: that is how
  * drawings are filed. A number that stands on another sheet is not given twice;
@@ -106,9 +122,11 @@ export type LabelPatch = Partial<Omit<FigLabel, 'id'>>;
  */
 function count(sheets: Sheet[]): Sheet[] {
   const leading = (s: Sheet) => figNumbers(s.figs).map((n) => parseInt(n, 10));
-  const taken = new Set(sheets.flatMap((s) => (s.from === 'count' ? [] : leading(s))));
+  const taken = new Set(sheets.flatMap((s) => (s.from === 'count' || s.off ? [] : leading(s))));
   let last = 0;
   return sheets.map((s) => {
+    // Left out, it has no turn; what its drawing says stays known.
+    if (s.off) return s.from === 'count' && s.figs ? { ...s, figs: '' } : s;
     if (s.from !== 'count') {
       last = Math.max(last, ...leading(s));
       return s;
@@ -126,7 +144,7 @@ export function addSheets(doc: FigDoc, sheets: NewSheet[]): FigDoc {
   let seq = doc.seq;
   const made = sheets.map((s): Sheet => ({
     ...s,
-    ...(s.figs ? {} : { from: 'count' }),
+    ...(s.figs || s.prose ? {} : { from: 'count' }),
     id: ++seq,
     labels: [],
   }));
@@ -143,7 +161,7 @@ const STEPS = 3;
 /** The steps with these numerals, or, without any, a few that carry on from the other
  *  flowcharts. */
 function newChart(doc: FigDoc, signs: string[], id: number): Step[] {
-  const all = doc.sheets.flatMap((s) => s.flow?.charts ?? []);
+  const all = kept(doc).sheets.flatMap((s) => s.flow?.charts ?? []);
   const numerals = signs.length ? signs : [signAfter(all)];
   while (!signs.length && numerals.length < STEPS)
     numerals.push(nextSign(numerals[numerals.length - 1] ?? ''));
@@ -192,8 +210,8 @@ function withCharts(
 /** Numbers other sheets have for certain. */
 const takenBut = (doc: FigDoc, sheet: number) =>
   new Set(
-    doc.sheets
-      .filter((s) => s.id !== sheet && s.from !== 'count')
+    kept(doc)
+      .sheets.filter((s) => s.id !== sheet && s.from !== 'count')
       .flatMap((s) => figNumbers(s.figs))
   );
 
@@ -225,10 +243,27 @@ export const removeChart = (doc: FigDoc, sheet: number, chart: number): FigDoc =
         .join(', ')
   );
 
-export const removeSheet = (doc: FigDoc, id: number): FigDoc => ({
+/** Leave sheets out of the PDF, or take them back in where they were. */
+export const setOff = (doc: FigDoc, ids: number[], off: boolean): FigDoc => ({
   ...doc,
-  sheets: count(doc.sheets.filter((s) => s.id !== id)),
+  sheets: count(doc.sheets.map((s) => (ids.includes(s.id) && !s.off === off ? { ...s, off } : s))),
 });
+
+/** Forget the sheets that were left out. */
+export const dropOff = (doc: FigDoc): FigDoc => ({ ...doc, sheets: kept(doc).sheets });
+
+/** Put a sheet in front of another, or last. */
+export function moveSheet(doc: FigDoc, id: number, before: number | null): FigDoc {
+  const it = findSheet(doc, id);
+  if (!it || id === before) return doc;
+  const rest = doc.sheets.filter((s) => s.id !== id);
+  const at = rest.findIndex((s) => s.id === before);
+  const sheets = at < 0 ? [...rest, it] : [...rest.slice(0, at), it, ...rest.slice(at)];
+  return sheets.every((s, i) => s === doc.sheets[i]) ? doc : { ...doc, sheets: count(sheets) };
+}
+
+/** Sheets numbered together: those of one PDF, or whatever came one by one. */
+const family = (s: Sheet) => (s.image ? '' : s.src);
 
 const onSheet = (doc: FigDoc, id: number, fn: (s: Sheet) => Sheet): FigDoc => ({
   ...doc,
@@ -278,8 +313,117 @@ export function editSteps(
 export const setArrows = (doc: FigDoc, sheet: number, arrows: boolean): FigDoc =>
   onSheet(doc, sheet, (s) => (s.flow ? { ...s, flow: { ...s.flow, arrows } } : s));
 
+/** Take a sign or a glued label off a sheet. */
 export const removeLabel = (doc: FigDoc, sheet: number, id: number): FigDoc =>
-  onSheet(doc, sheet, (s) => ({ ...s, labels: s.labels.filter((l) => l.id !== id) }));
+  onSheet(doc, sheet, (s) =>
+    s.patches?.some((p) => p.id === id)
+      ? { ...s, patches: s.patches.filter((p) => p.id !== id) }
+      : { ...s, labels: s.labels.filter((l) => l.id !== id) }
+  );
+
+// ── Figure labels ────────────────────────────────────────────────────────────
+
+/** Glue labels onto a sheet. */
+export function glue(doc: FigDoc, sheet: number, patches: NewPatch[]): FigDoc {
+  let seq = doc.seq;
+  const made = patches.map((p) => ({ ...p, id: ++seq }));
+  const next = onSheet(doc, sheet, (s) => ({ ...s, patches: [...(s.patches ?? []), ...made] }));
+  return { ...next, seq };
+}
+
+export const editPatch = (
+  doc: FigDoc,
+  sheet: number,
+  id: number,
+  change: Partial<NewPatch>
+): FigDoc =>
+  onSheet(doc, sheet, (s) => ({
+    ...s,
+    patches: s.patches?.map((p) => (p.id === id ? { ...p, ...change } : p)),
+  }));
+
+/** Write on a glued label. "Fig. 5" is the figure number of the sheet from then on. */
+export function writePatch(doc: FigDoc, sheet: number, id: number, typed: string): FigDoc {
+  const s = findSheet(doc, sheet);
+  const p = s?.patches?.find((x) => x.id === id);
+  if (!s || !p) return doc;
+  const { figs, text } = retype(s.figs, p, typed);
+  const next = figs === s.figs ? doc : setFigs(doc, sheet, figs);
+  return editPatch(next, sheet, id, { text });
+}
+
+/** What to glue over the printed labels of a sheet that have nothing on them yet. */
+export const overPrinted = (s: Sheet): NewPatch[] =>
+  (s.captions ?? [])
+    .filter((c) => !s.patches?.some((p) => boxesOverlap(p.box, c.box)))
+    .map(({ of, ...c }) => ({ ...c, of: of.length ? of : undefined }));
+
+/** A label put somewhere by hand: for the first figure of the sheet that has none glued
+ *  on yet, worded like the others — or, when they all have one, a blank to write on. */
+export function patchFor(doc: FigDoc, s: Sheet, where: Box | Pt, signs: number): NewPatch {
+  const all = figNumbers(s.figs);
+  const isLabel = (p: { text: string }) => p.text.includes('#');
+  const given = s.patches?.filter(isLabel) ?? [];
+  const free = all.findIndex((_, i) => !given.some((p) => !p.of || p.of.includes(i)));
+  if (free < 0) return patchAt(where, signs, '');
+  const { sheets } = kept(doc);
+  const like = sheets.flatMap((x) => [...(x.captions ?? []), ...(x.patches ?? [])]).find(isLabel);
+  const text = like ? like.text.slice(0, like.text.indexOf('#') + 1) : 'Fig. #';
+  return patchAt(where, signs, text, all.length > 1 ? [free] : undefined);
+}
+
+/**
+ * Number the figures 1, 2, 3 … in the order of the sheets, as PCT Rule 11.13(k) and
+ * 37 CFR 1.84(u)(1) want it, with a label glued over every printed one that says
+ * otherwise. Figs. 5a and 5b of one file stay a pair, and 5b alone needs no letter;
+ * Fig. 1 of another file is another figure.
+ */
+export function renumberFigs(doc: FigDoc): FigDoc {
+  interface Figure {
+    n: number;
+    /** What its views add to the number, in order: none, "a", "b". */
+    views: string[];
+  }
+  const now = new Map<string, Figure>();
+  let last = 0;
+  const found = new Map<number, [Figure, view: string][]>();
+  for (const s of doc.sheets) {
+    if (s.off || s.prose) continue;
+    if (s.from === 'count') {
+      // count() gives it the number left free here.
+      last += s.flow?.charts.length ?? 1;
+      continue;
+    }
+    const its = figNumbers(s.figs).map((f): [Figure, string] => {
+      const n = parseInt(f, 10);
+      const view = f.slice(String(n).length);
+      const key = `${family(s)} ${n}`;
+      let figure = now.get(key);
+      if (!figure || figure.views.includes(view)) now.set(key, (figure = { n: ++last, views: [] }));
+      figure.views.push(view);
+      return [figure, view];
+    });
+    found.set(s.id, its);
+  }
+  const say = ([{ n, views }, view]: [Figure, string]) => {
+    const letter = 'abcdefghijklmnopqrstuvwxyz'[views.filter(Boolean).indexOf(view)] ?? '';
+    return n + (views.length > 1 ? letter : '');
+  };
+  let next = doc;
+  for (const s of doc.sheets) {
+    const figs = found.get(s.id)?.map(say);
+    if (!figs || figs.join() === figNumbers(s.figs).join()) continue;
+    const patches = overPrinted(s);
+    next = onSheet(next, s.id, ({ read: _, ...rest }) => ({
+      ...rest,
+      figs: figs.join(', '),
+      from: 'drafter',
+    }));
+    if (patches.length) next = glue(next, s.id, patches);
+  }
+  const sheets = count(next.sheets);
+  return next === doc && sheets.every((s, i) => s === doc.sheets[i]) ? doc : { ...next, sheets };
+}
 
 /** Give every label and every step carrying `from` the sign `to`, on every sheet. */
 export const renumber = (doc: FigDoc, from: string, to: string, term: string): FigDoc => ({
@@ -317,22 +461,33 @@ export interface History {
 }
 
 /** Take in what was read off a sheet, or that nothing could be. What the file or
- *  the drafter said about its number stands. */
+ *  the drafter said about its number stands. A page of text is left out. */
 export function applyReading(sheets: Sheet[], id: number, r: SheetReading | null): Sheet[] {
   const read = sheets.map((s): Sheet => {
     if (s.id !== id) return s;
     const { unread: _, ...rest } = s;
     if (!r) return rest;
+    if (r.prose) return { ...rest, figs: '', from: undefined, prose: true, off: true };
     const printed = [...new Set([...s.printed, ...r.signs])];
+    const captions = r.captions.map((c) => {
+      const { x0, y0, x1, y1 } = c.box;
+      return { ...c, box: { x0: x0 * s.w, y0: y0 * s.h, x1: x1 * s.w, y1: y1 * s.h } };
+    });
     return r.figs.length && (s.from === 'count' || s.from === 'scan')
-      ? { ...rest, printed, read: r.figs, from: 'scan' }
-      : { ...rest, printed };
+      ? { ...rest, printed, captions, read: r.figs, from: 'scan' }
+      : { ...rest, printed, captions };
   });
-  // Every sheet read may shed light on another, a counted number on none.
-  const all = settle(read.map((s) => s.read ?? (s.from === 'count' ? [] : figNumbers(s.figs))));
+  // Every sheet read may shed light on another of its file, a counted number on none.
+  const all = new Map<number, string[]>();
+  for (const f of new Set(read.map(family))) {
+    const its = read.filter((s) => family(s) === f);
+    settle(its.map((s) => s.read ?? (s.from === 'count' ? [] : figNumbers(s.figs)))).forEach(
+      (figs, i) => all.set(its[i]?.id ?? -1, figs)
+    );
+  }
   return count(
-    read.map((s, i) => {
-      const figs = all[i]?.join(', ') ?? '';
+    read.map((s) => {
+      const figs = all.get(s.id)?.join(', ') ?? '';
       return s.read && figs !== s.figs ? { ...s, figs } : s;
     })
   );
@@ -372,6 +527,8 @@ export function amend(h: History, change: (sheets: Sheet[]) => Sheet[]): History
         k.figs === s.figs &&
         k.from === s.from &&
         k.unread === s.unread &&
+        k.off === s.off &&
+        k.patches === s.patches &&
         k.printed.join() === s.printed.join()
     );
     if (!twin) made.set(s.id, [...known, s]);

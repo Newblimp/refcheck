@@ -3,11 +3,14 @@ import { figFromName, figsInText } from '../../logic/figures/figureRefs.ts';
 import { layOutImage } from '../../logic/figures/imageSheet.ts';
 import { jpegOrientation } from '../../logic/figures/jpeg.ts';
 import { PROSE_CHARS } from '../../logic/figures/model.ts';
+import { captionsIn } from '../../logic/figures/relabel.ts';
 import { isSignToken } from '../../logic/constants.ts';
-import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist';
+import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import type { InkMap } from '../../logic/figures/autoPlace.ts';
 import type { Raster } from '../../logic/figures/exportPdf.ts';
 import type { NewSheet, Sheet } from '../../logic/figures/model.ts';
+import type { Run, Turn } from '../../logic/figures/relabel.ts';
 import type { Grey } from '../../logic/figures/textBoxes.ts';
 
 // ── READING AND DRAWING THE UPLOADED FILES ───────────────────────────────────
@@ -88,6 +91,17 @@ async function hasHiddenText(page: PDFPageProxy): Promise<boolean> {
   return fnArray.some((op, i) => op === OPS.setTextRenderingMode && argsArray[i]?.[0] === 3);
 }
 
+/** A piece of text as it lies on the sheet; none if it runs askew. */
+function runOf(item: TextItem, v: PageViewport): Run[] {
+  const [a, b, c, d, e, f] = item.transform as [number, number, number, number, number, number];
+  const [x, y] = v.convertToViewportPoint(e, f) as [number, number];
+  const [x1, y1] = v.convertToViewportPoint(e + a, f + b) as [number, number];
+  const angle = (Math.atan2(y1 - y, x1 - x) * 180) / Math.PI + 360;
+  const turn = ((Math.round(angle / 90) * 90) % 360) as Turn;
+  if (Math.abs(angle - Math.round(angle / 90) * 90) > 3) return [];
+  return [{ str: item.str, x, y, turn, size: Math.hypot(c, d), width: item.width }];
+}
+
 /** Turn an uploaded file into sheets. Rejects when it cannot be read. */
 export async function readSource(src: FigSource): Promise<ReadSheet[]> {
   if (src.kind === 'image') {
@@ -105,7 +119,8 @@ export async function readSource(src: FigSource): Promise<ReadSheet[]> {
     const { items } = await p.getTextContent();
     const words = items.flatMap((i) => ('str' in i && i.str.trim() ? [i.str.trim()] : []));
     const text = words.join(' ');
-    const figs = figsInText(text).join(', ');
+    const named = figsInText(text);
+    const figs = named.join(', ');
     const drawing = text.length <= PROSE_CHARS;
     const scan = drawing && !!text && (await hasHiddenText(p));
     return {
@@ -123,6 +138,13 @@ export async function readSource(src: FigSource): Promise<ReadSheet[]> {
         // and not in the text.
         ...(drawing && (scan || !figs) && { unread: true }),
         ...(scan && figs && { from: 'scan' as const }),
+        ...(drawing &&
+          !scan && {
+            captions: captionsIn(
+              items.flatMap((i) => ('str' in i ? runOf(i, v) : [])),
+              named
+            ),
+          }),
       },
     };
   };

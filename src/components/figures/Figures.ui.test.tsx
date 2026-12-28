@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/preact';
 import { extractData } from '../../logic/extract.ts';
 import { docOf, inkOf, labelOf, sheetOf } from '../../logic/figures/fixture.ts';
 import { maybe, q } from '../../test/helpers.ts';
@@ -105,6 +113,13 @@ const labelBoxOf = (sign: string) => {
   if (!g) throw new Error(`no label ${sign}`);
   return q<SVGElement>(g, '.fl-box');
 };
+/** The pages in the overview: "+" for in, "-" for left out. */
+const pages = () =>
+  [...document.querySelectorAll('.fig-card-pic')].map(
+    (c) =>
+      `${c.getAttribute('aria-pressed') === 'true' ? '+' : '-'} ${c.getAttribute('aria-label')}`
+  );
+const pageCard = (i: number) => document.querySelectorAll<HTMLElement>('.fig-card-pic')[i];
 const next = () => q(document, '.fig-hint b').textContent;
 const list = () => within(q(document, '.fig-list'));
 
@@ -115,7 +130,7 @@ beforeEach(() => {
     read: async () => {
       const r = readings.shift();
       if (r instanceof Error) throw r;
-      return { figs: [], signs: [], prose: false, ...r };
+      return { figs: [], signs: [], captions: [], prose: false, ...r };
     },
     close: () => {},
   }));
@@ -140,8 +155,12 @@ describe('Figures: taking files in', () => {
     files['drawings.pdf'] = [page('', 3000), page('1')];
     await setup();
     expect(document.querySelectorAll('.fig-thumb')).toHaveLength(1);
-    fireEvent.click(screen.getByText('Add anyway'));
-    expect(document.querySelectorAll('.fig-thumb')).toHaveLength(2);
+    fireEvent.click(screen.getByText('Choose pages'));
+    expect(pages()).toEqual(['- left out, drawings.pdf · 1', '+ Fig. 1, drawings.pdf · 1']);
+    fireEvent.click(pageCard(0));
+    fireEvent.click(screen.getByText('Done'));
+    // A page of text is no figure, so it takes no number.
+    expect(q(document, '.fig-strip').textContent).toMatch(/Sheet 1.*Fig\. 1/);
   });
 
   it('numbers the sheets itself when the files do not say', async () => {
@@ -444,16 +463,16 @@ describe('Figures: reading scans', () => {
       await wait;
       return { read: async () => readings.shift(), close: () => {} };
     });
-    const prose = { figs: [], signs: [], prose: true };
-    readings.push(prose, { figs: ['1'], signs: [], prose: false }, prose);
+    const prose = { figs: [], signs: [], captions: [], prose: true };
+    readings.push(prose, { ...prose, figs: ['1'], prose: false }, prose);
     await setup();
     type('10');
     click(250, 300);
     await act(async () => go());
     await waitFor(() => expect(thumbs()).toHaveLength(2));
     expect(onSheet()).toEqual(['10:1']);
-    fireEvent.click(screen.getByText('Add anyway'));
-    expect(thumbs()).toHaveLength(3);
+    fireEvent.click(screen.getByText('Choose pages'));
+    expect(pages().filter((x) => x.startsWith('-'))).toHaveLength(1);
   });
 
   it('goes on after a sheet it cannot read, and says when it cannot read at all', async () => {
@@ -592,6 +611,262 @@ describe('Figures: undo, saving and export', () => {
     type('99');
     rerender(<Figures {...props} incoming={null} />);
     expect(next()).toBe('10');
+  });
+});
+
+describe('Figures: the pages of several files', () => {
+  // With several PDFs the overview comes first, so there is no strip to wait for.
+  const open = async () => {
+    files['gear.pdf'] = [page('1'), page('2')];
+    for (const f of ['gear.pdf', 'drawings.pdf'])
+      files[f].forEach((r, i) => Object.assign(r.sheet, { page: i, captions: [printedAt(700)] }));
+    const props = {
+      lang: 'en' as const,
+      active: true,
+      desc: extractData(TEXT, 'en', {}, true, false),
+      descText: TEXT,
+      claims: null,
+      refList: '',
+      incoming: [new File(['x'], 'drawings.pdf'), new File(['x'], 'gear.pdf')] as File[] | null,
+      onTaken: vi.fn(),
+      onChoose: vi.fn(),
+      onCount: vi.fn(),
+    };
+    const view = render(<Figures {...props} />);
+    view.rerender(<Figures {...props} incoming={null} />);
+    await screen.findByText('Pages of the PDF');
+  };
+  const printedAt = (y: number) => ({
+    box: { x0: 250, y0: y, x1: 320, y1: y + 25 },
+    turn: 0 as const,
+    text: 'FIG. #',
+    of: [0],
+  });
+  const all = [
+    '+ Fig. 1, drawings.pdf · 1',
+    '+ Fig. 2, drawings.pdf · 2',
+    '+ Fig. 1, gear.pdf · 1',
+    '+ Fig. 2, gear.pdf · 2',
+  ];
+  const move = (from: number, to: number, after = false) => {
+    const data: Record<string, string> = {};
+    const dataTransfer = {
+      setData: (k: string, v: string) => (data[k] = v),
+      getData: (k: string) => data[k] ?? '',
+      get types() {
+        return Object.keys(data);
+      },
+    };
+    const box = (i: number) => document.querySelectorAll('.fig-card')[i];
+    fireEvent.dragStart(box(from), { dataTransfer });
+    // Without layout every card is a point at 0: right of it is its second half. And
+    // jsdom has no drag events, so they come without a position.
+    const at = (e: Event) => Object.assign(e, { clientX: after ? 5 : -5 });
+    fireEvent(box(to), at(createEvent.dragOver(box(to), { dataTransfer })));
+    fireEvent(box(to), at(createEvent.drop(box(to), { dataTransfer })));
+  };
+  const exported = async () => {
+    fireEvent.click(screen.getByText('Export PDF'));
+    await waitFor(() => expect(exportFigures).toHaveBeenCalled());
+    return exportFigures.mock.calls[0][0].doc.sheets;
+  };
+
+  it('shows them all to choose from, and exports the ones chosen as one file', async () => {
+    await open();
+    expect(pages()).toEqual(all);
+    fireEvent.click(pageCard(1));
+    expect(pages()[1]).toBe('- Fig. 2, drawings.pdf · 2');
+    expect(screen.getByText('3 of 4 go into the PDF')).toBeInTheDocument();
+    const sheets = await exported();
+    expect(sheets.map((s) => [s.figs, s.page])).toEqual([
+      ['1', 0],
+      ['1', 0],
+      ['2', 1],
+    ]);
+    expect(await screen.findByText('Exported merged-figures.pdf')).toBeInTheDocument();
+  });
+
+  it('takes a whole file in or out at once', async () => {
+    await open();
+    const file = () => screen.getByRole('button', { name: /^gear\.pdf/ });
+    fireEvent.click(file());
+    expect(
+      pages()
+        .map((x) => x[0])
+        .join('')
+    ).toBe('++--');
+    expect(file()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(pageCard(2));
+    expect(file()).toHaveAttribute('aria-pressed', 'mixed');
+    fireEvent.click(file());
+    expect(pages()).toEqual(all);
+  });
+
+  it('changes the order by dragging, one undo step each', async () => {
+    await open();
+    move(3, 0);
+    expect(pages()).toEqual([all[3], all[0], all[1], all[2]]);
+    move(0, 2, true);
+    expect(pages()).toEqual([all[0], all[1], all[3], all[2]]);
+    key('z', { ctrlKey: true });
+    key('z', { ctrlKey: true });
+    expect(pages()).toEqual(all);
+  });
+
+  it('changes the order by key and by button, past what is left out', async () => {
+    await open();
+    fireEvent.click(pageCard(1));
+    pageCard(0).focus();
+    fireEvent.keyDown(pageCard(0), { key: 'ArrowRight', shiftKey: true });
+    expect(pages().map((x) => x.slice(2))).toEqual([1, 2, 0, 3].map((i) => all[i].slice(2)));
+    await waitFor(() => expect(document.activeElement).toBe(pageCard(2)));
+    fireEvent.keyDown(pageCard(2), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(pageCard(3));
+    // The arrow keys turn no sheet behind it.
+    fireEvent.click(screen.getByLabelText('Move forward: Fig. 2'));
+    expect(pages().map((x) => x.slice(2))).toEqual([1, 2, 3, 0].map((i) => all[i].slice(2)));
+  });
+
+  it('renumbers the figures in the new order and labels them anew, if asked', async () => {
+    await open();
+    fireEvent.click(screen.getByText('Renumber the figures'));
+    expect(pages().map((x) => x.slice(2, 8))).toEqual(['Fig. 1', 'Fig. 2', 'Fig. 3', 'Fig. 4']);
+    expect(screen.getByText('Figures renumbered; 2 printed labels replaced')).toBeInTheDocument();
+    expect(screen.queryByText('Renumber the figures')).toBeNull();
+    const labels = [...document.querySelectorAll('.fig-card .fp text')].map((x) => x.textContent);
+    expect(labels).toEqual(['FIG. 3', 'FIG. 4']);
+    key('z', { ctrlKey: true });
+    expect(pages()).toEqual(all);
+  });
+
+  it('forgets the pages left out on request, and closes with Escape', async () => {
+    await open();
+    fireEvent.click(pageCard(0));
+    fireEvent.click(screen.getByText('Hide the 1 left out'));
+    expect(pages()).toHaveLength(3);
+    fireEvent.click(screen.getByText('Remove the 1 left out'));
+    expect(pages()).toHaveLength(3);
+    expect(screen.queryByText(/left out/)).toBeNull();
+    key('Escape');
+    expect(document.querySelectorAll('.fig-thumb')).toHaveLength(3);
+  });
+
+  it('keeps the way back when nothing is left in', async () => {
+    await setup();
+    fireEvent.click(screen.getByLabelText('Leave Fig. 1 out'));
+    fireEvent.click(screen.getByLabelText('Leave Fig. 2 out'));
+    fireEvent.click(screen.getByText('Choose from the 2 pages left out'));
+    fireEvent.click(screen.getByRole('button', { name: /^drawings\.pdf/ }));
+    fireEvent.click(screen.getByText('Done'));
+    expect(document.querySelectorAll('.fig-thumb')).toHaveLength(2);
+  });
+
+  it('opens nothing for a single file', async () => {
+    await setup();
+    expect(screen.queryByText('Pages of the PDF')).toBeNull();
+  });
+});
+
+describe('Figures: a new figure label', () => {
+  const caption = {
+    box: { x0: 250, y0: 700, x1: 320, y1: 725 },
+    turn: 0 as const,
+    text: 'FIG. #',
+    of: [0],
+  };
+  const labels = () =>
+    [...document.querySelectorAll('.fig-page .fp text')].map((x) => x.textContent);
+  const replace = () => fireEvent.click(screen.getByText('Replace label'));
+  const number = (v: string) => {
+    const f = q<HTMLInputElement>(document, '.fig-name input');
+    fireEvent.input(f, { target: { value: v } });
+    act(() => f.focus());
+    act(() => f.blur());
+  };
+  const box = () => {
+    const r = q(document, '.fig-page .fp rect');
+    const [x, y, w, h] = ['x', 'y', 'width', 'height'].map((a) => Number(r.getAttribute(a)));
+    return { x, y, w, h };
+  };
+
+  it('goes over the printed one where that was found, and follows the number', async () => {
+    files['drawings.pdf'][0].sheet.captions = [caption];
+    await setup();
+    replace();
+    expect(labels()).toEqual(['FIG. 1']);
+    number('4a');
+    expect(labels()).toEqual(['FIG. 4A']);
+    expect(document.querySelectorAll('.fig-thumb .fp')).toHaveLength(1);
+    // A sign is still next: labels are no detour from placing them.
+    expect(q(document, '.fig-chip b').textContent).toBe('10');
+  });
+
+  it('is drawn as a box, or put with a click, where none was found', async () => {
+    await setup();
+    replace();
+    expect(q(document, '.fig-hint').textContent).toContain('Draw a box');
+    drag([200, 690], [330, 715]);
+    expect(labels()).toEqual(['Fig. 1']);
+    expect(box().x).toBeCloseTo(200);
+    expect(box().h).toBeCloseTo(25);
+    expect(onSheet()).toEqual([]);
+    key('ArrowRight');
+    replace();
+    click(300, 700);
+    expect(labels()).toEqual(['Fig. 2']);
+  });
+
+  it('is left alone with Escape', async () => {
+    await setup();
+    replace();
+    key('Escape');
+    click(300, 700);
+    expect(labels()).toEqual([]);
+  });
+
+  it('is moved, stretched, turned and taken off like a sign', async () => {
+    files['drawings.pdf'][0].sheet.captions = [caption];
+    await setup();
+    replace();
+    const patch = () => q<SVGElement>(document, '.fig-page .fp rect');
+    drag([280, 710], [300, 760], patch());
+    expect(box()).toMatchObject({ y: 750, h: 25 });
+    const before = box();
+    drag(
+      [before.x + before.w, 775],
+      [before.x + before.w + 40, 795],
+      q(document, '[data-corner="2"]')
+    );
+    // The corner across from it stays where it was.
+    expect(box().x).toBeCloseTo(before.x);
+    expect(box().y).toBeCloseTo(750);
+    expect(box().h).toBeCloseTo(45, 0);
+    fireEvent.click(screen.getByLabelText('Turn the label'));
+    expect(box().h).toBeGreaterThan(box().w);
+    key('Delete');
+    expect(labels()).toEqual([]);
+    key('z', { ctrlKey: true });
+    expect(labels()).toEqual(['FIG. 1']);
+  });
+
+  it('can be written on: a figure number counts, any other text just stands there', async () => {
+    files['drawings.pdf'][0].sheet.captions = [caption];
+    await setup();
+    replace();
+    const write = (v: string) => {
+      key('Enter');
+      const f = screen.getByLabelText('Text of the label');
+      fireEvent.input(f, { target: { value: v } });
+      fireEvent.keyDown(f, { key: 'Enter' });
+    };
+    write('FIG. 7');
+    expect(q<HTMLInputElement>(document, '.fig-name input').value).toBe('7');
+    write('Prior Art');
+    expect(labels()).toEqual(['Prior Art']);
+    expect(q<HTMLInputElement>(document, '.fig-name input').value).toBe('7');
+    // What the font does not have is not accepted.
+    write('Größe');
+    expect(screen.getByLabelText('Text of the label')).toHaveAttribute('aria-invalid', 'true');
   });
 });
 

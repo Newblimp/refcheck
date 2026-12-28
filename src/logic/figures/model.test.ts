@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { patchAt, patchText } from './relabel.ts';
 import {
   addChart,
   addFlow,
@@ -7,23 +8,33 @@ import {
   amend,
   applyReading,
   commit,
+  dropOff,
+  editPatch,
   editSteps,
+  glue,
   isLoose,
+  kept,
+  moveSheet,
+  overPrinted,
+  patchFor,
   patchLabels,
   redo,
   removeChart,
   removeLabel,
-  removeSheet,
   renumber,
+  renumberFigs,
   setArrows,
   setFigs,
+  setOff,
   startHistory,
   toggleSkip,
   undo,
+  writePatch,
 } from './model.ts';
 import { docOf, labelOf, sheetOf } from './fixture.ts';
 import { insertAfter, stepSigns } from './flow.ts';
 import type { FigDoc, Sheet } from './model.ts';
+import type { Caption } from './relabel.ts';
 
 describe('figure document', () => {
   it('hands out ids that are unique across sheets and labels', () => {
@@ -65,10 +76,10 @@ describe('figure document', () => {
 
   it('undoes and redoes, and drops the redo branch on a new edit', () => {
     const a = docOf({}, {});
-    let h = commit(startHistory(a), removeSheet(a, 1));
+    let h = commit(startHistory(a), setOff(a, [1], true));
     h = undo(h);
     expect(h.now).toBe(a);
-    expect(redo(h).now.sheets).toHaveLength(1);
+    expect(kept(redo(h).now).sheets).toHaveLength(1);
     h = commit(h, toggleSkip(h.now, '10'));
     expect(redo(h)).toBe(h);
     expect(undo(undo(h)).now).toBe(a);
@@ -81,7 +92,12 @@ describe('figure document', () => {
 });
 
 const figs = (d: FigDoc | Sheet[]) => ('sheets' in d ? d.sheets : d).map((s) => s.figs);
-const reading = (figs: string[], signs: string[] = []) => ({ figs, signs, prose: false });
+const reading = (figs: string[], signs: string[] = []) => ({
+  figs,
+  signs,
+  captions: [],
+  prose: false,
+});
 
 describe('figure numbers', () => {
   it('counts on from the sheet before where the file does not say', () => {
@@ -96,7 +112,7 @@ describe('figure numbers', () => {
   it('counts anew around a number the drafter sets, and leaves that alone', () => {
     let d = setFigs(docOf({}, {}, {}), 2, '5');
     expect(figs(d)).toEqual(['1', '5', '6']);
-    expect(figs(removeSheet(d, 1))).toEqual(['5', '6']);
+    expect(figs(kept(setOff(d, [1], true)))).toEqual(['5', '6']);
     d = { ...d, sheets: applyReading(d.sheets, 2, reading(['7'])) };
     expect(figs(d)).toEqual(['1', '5', '6']);
   });
@@ -234,7 +250,210 @@ describe('flowcharts', () => {
   });
 });
 
+describe('which pages, and in which order', () => {
+  it('leaves a page out without losing its place or what is on it', () => {
+    const doc = addLabels(docOf({ figs: '1' }, { figs: '2' }, { figs: '3' }), 2, [labelOf()]);
+    const out = setOff(doc, [2], true);
+    expect(figs(kept(out))).toEqual(['1', '3']);
+    expect(figs(out)).toEqual(['1', '2', '3']);
+    const back = kept(setOff(out, [2], false));
+    expect(back.sheets[1].labels).toHaveLength(1);
+    expect(figs(back)).toEqual(['1', '2', '3']);
+  });
+
+  it('is the document itself while nothing is left out', () => {
+    const doc = docOf({}, {});
+    expect(kept(doc)).toBe(doc);
+  });
+
+  it('counts past a page that is left out, and past a page of text', () => {
+    const doc = docOf({}, {}, { prose: true }, {});
+    expect(figs(doc)).toEqual(['1', '2', '', '3']);
+    expect(figs(setOff(doc, [1], true))).toEqual(['', '1', '', '2']);
+    expect(figs(setOff(setOff(doc, [1], true), [1], false))).toEqual(['1', '2', '', '3']);
+  });
+
+  it('gives the number of a page that is left out to another', () => {
+    const doc = setOff(docOf({ figs: '1' }, {}), [1], true);
+    expect(figs(kept(doc))).toEqual(['1']);
+  });
+
+  it('moves a page in front of another, or to the end', () => {
+    const doc = docOf({ figs: '1' }, { figs: '2' }, { figs: '3' });
+    expect(figs(moveSheet(doc, 3, 1))).toEqual(['3', '1', '2']);
+    expect(figs(moveSheet(doc, 1, null))).toEqual(['2', '3', '1']);
+  });
+
+  it('counts anew after a move, and takes one that changes nothing for none', () => {
+    const doc = docOf({ page: 0 }, { page: 1 }, { page: 2 });
+    const moved = moveSheet(doc, 3, 1);
+    expect(moved.sheets.map((s) => [s.page, s.figs])).toEqual([
+      [2, '1'],
+      [0, '2'],
+      [1, '3'],
+    ]);
+    expect(moveSheet(doc, 2, 3)).toBe(doc);
+    expect(moveSheet(doc, 3, null)).toBe(doc);
+    expect(moveSheet(doc, 2, 2)).toBe(doc);
+  });
+
+  it('forgets what was left out', () => {
+    expect(dropOff(setOff(docOf({}, {}), [1], true)).sheets).toHaveLength(1);
+  });
+
+  it('takes a page that turns out to be text out, in every state there is to go back to', () => {
+    const start = docOf({ unread: true }, {});
+    let h = commit(startHistory(start), toggleSkip(start, '10'));
+    h = amend(h, (s) => applyReading(s, 1, { ...reading([]), prose: true }));
+    for (const d of [h.now, undo(h).now]) {
+      expect(figs(kept(d))).toEqual(['1']);
+      expect(d.sheets[0]).toMatchObject({ off: true, prose: true });
+    }
+  });
+
+  it('settles what was read file by file', () => {
+    // "14" beside a 1b is a 1a, but not when the 1b is in another file.
+    const d = docOf({ src: 'a', unread: true }, { src: 'b', unread: true });
+    const one = applyReading(d.sheets, 1, reading(['14']));
+    expect(figs(applyReading(one, 2, reading(['1b'])))).toEqual(['14', '1b']);
+  });
+});
+
+const caption = (y: number, of = [0], text = 'FIG. #'): Caption => ({
+  box: { x0: 200, y0: y, x1: 260, y1: y + 20 },
+  turn: 0,
+  text,
+  of,
+});
+/** What the glued labels say, sheet by sheet. */
+const glued = (d: FigDoc) => d.sheets.map((s) => s.patches?.map((p) => patchText(s.figs, p)) ?? []);
+
+describe('figure labels glued over the printed ones', () => {
+  it('follow the number of their sheet', () => {
+    let doc = docOf({ figs: '3', captions: [caption(700)] });
+    doc = glue(doc, 1, overPrinted(doc.sheets[0]));
+    expect(glued(doc)).toEqual([['FIG. 3']]);
+    expect(glued(setFigs(doc, 1, '5a'))).toEqual([['FIG. 5A']]);
+    expect(overPrinted(doc.sheets[0])).toEqual([]);
+  });
+
+  it('give one number each where a sheet has several', () => {
+    let doc = docOf({ figs: '2a, 2b', captions: [caption(300, [1]), caption(700, [0])] });
+    doc = glue(doc, 1, overPrinted(doc.sheets[0]));
+    expect(glued(doc)).toEqual([['FIG. 2B', 'FIG. 2A']]);
+  });
+
+  it('set the number of their sheet when one is written on them', () => {
+    let doc = docOf({ figs: '2a, 2b', captions: [caption(300, [1]), caption(700, [0])] }, {});
+    doc = glue(doc, 1, overPrinted(doc.sheets[0]));
+    const [b] = doc.sheets[0].patches!;
+    doc = writePatch(doc, 1, b.id, 'Fig. 4 (Prior Art)');
+    expect(figs(doc)).toEqual(['2a, 4', '5']);
+    expect(glued(doc)[0]).toEqual(['Fig. 4 (Prior Art)', 'FIG. 2A']);
+    doc = writePatch(doc, 1, b.id, 'Prior Art');
+    expect(figs(doc)[0]).toBe('2a, 4');
+    expect(glued(doc)[0][0]).toBe('Prior Art');
+  });
+
+  it('put by hand are worded like the others, one number after the other, then blank', () => {
+    let doc = docOf({ figs: '1', captions: [caption(700, [0], 'Figur # (X)')] }, { figs: '2, 3' });
+    const put = () => {
+      doc = glue(doc, 2, [patchFor(doc, doc.sheets[1], { x: 300, y: 700 }, 14)]);
+    };
+    put();
+    put();
+    put();
+    expect(glued(doc)[1]).toEqual(['Figur 2', 'Figur 3', '']);
+    expect(
+      patchFor(docOf({ figs: '1' }), docOf({ figs: '1' }).sheets[0], { x: 1, y: 1 }, 14)
+    ).toEqual(expect.objectContaining({ text: 'Fig. #' }));
+  });
+
+  it('are changed and taken off again', () => {
+    let doc = glue(docOf({ figs: '1' }), 1, [patchAt({ x: 100, y: 100 }, 14, 'Fig. #')]);
+    const [{ id }] = doc.sheets[0].patches!;
+    doc = editPatch(doc, 1, id, { turn: 90 });
+    expect(doc.sheets[0].patches).toEqual([expect.objectContaining({ id, turn: 90 })]);
+    expect(removeLabel(doc, 1, id).sheets[0].patches).toEqual([]);
+  });
+
+  it('are where they belong on the sheet that was read', () => {
+    const d = docOf({ unread: true });
+    const c = { ...caption(0), box: { x0: 0.5, y0: 0.5, x1: 0.6, y1: 0.55 } };
+    const [s] = applyReading(d.sheets, 1, { ...reading(['3']), captions: [c] });
+    expect(s.captions?.[0].box).toEqual({ x0: 297.5, y0: 421, x1: 357, y1: 463.1 });
+  });
+});
+
+describe('renumberFigs', () => {
+  const printed = { captions: [caption(700)] };
+  it('numbers the figures as they stand and relabels only what changes', () => {
+    const doc = docOf(
+      { figs: '1', ...printed },
+      { figs: '3', ...printed },
+      { figs: '2', ...printed }
+    );
+    const next = renumberFigs(doc);
+    expect(figs(next)).toEqual(['1', '2', '3']);
+    expect(glued(next)).toEqual([[], ['FIG. 2'], ['FIG. 3']]);
+    expect(renumberFigs(next)).toBe(next);
+  });
+
+  it('keeps the views of a figure together, and takes other files for other figures', () => {
+    const doc = docOf(
+      { src: 'b', figs: '1' },
+      { src: 'a', figs: '1a' },
+      { src: 'a', figs: '1b, 2' },
+      { src: 'b', figs: '2' }
+    );
+    expect(figs(renumberFigs(doc))).toEqual(['1', '2a', '2b, 3', '4']);
+  });
+
+  it('letters the views in their new order, and drops the letter of a single one', () => {
+    const doc = docOf(
+      { figs: '5b' },
+      { figs: '5a' },
+      { figs: '7c' },
+      { figs: '8' },
+      { figs: '8a' }
+    );
+    expect(figs(renumberFigs(doc))).toEqual(['1a', '1b', '2', '3', '3a']);
+  });
+
+  it('passes over text and what is left out, and leaves counted ones to be counted', () => {
+    let doc = docOf({ figs: '9' }, { prose: true }, {}, { figs: '4' }, { figs: '5' });
+    doc = setOff(doc, [1], true);
+    const next = kept(renumberFigs(doc));
+    expect(figs(next)).toEqual(['', '1', '2', '3']);
+    expect(next.sheets.map((s) => s.from)).toEqual([undefined, 'count', 'drafter', 'drafter']);
+  });
+
+  it('leaves a flowchart its turn', () => {
+    const doc = addFlow(docOf({ figs: '2' }, { figs: '1' }), ['I', 'II']);
+    const flow = doc.sheets[2].id;
+    expect(figs(renumberFigs(moveSheet(doc, flow, 2)))).toEqual(['1', '2', '3']);
+  });
+
+  it('does nothing to figures that are in order', () => {
+    const doc = docOf({ figs: '1a, 1b' }, { figs: '2' }, {});
+    expect(renumberFigs(doc)).toBe(doc);
+  });
+});
+
 describe('amend', () => {
+  it('does not take two states of a glued label, or a page left out, for one', () => {
+    const start = glue(docOf({ figs: '1' }, { unread: true }), 1, [
+      patchAt({ x: 9, y: 9 }, 14, 'Fig. #'),
+    ]);
+    const [{ id }] = start.sheets[0].patches!;
+    let h = commit(startHistory(start), editPatch(start, 1, id, { turn: 90 }));
+    h = commit(h, setOff(h.now, [1], true));
+    h = amend(h, (s) => applyReading(s, 2, null));
+    expect(h.now.sheets[0].off).toBe(true);
+    expect(undo(h).now.sheets[0].off).toBeUndefined();
+    expect(undo(undo(h)).now.sheets[0].patches?.[0].turn).toBe(0);
+  });
+
   it('does not take two states of a flowchart for one', () => {
     const start = addFlow(docOf({ unread: true }), []);
     const id = start.sheets[1].id;

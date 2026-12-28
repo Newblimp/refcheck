@@ -28,6 +28,11 @@ untouched underneath. A **method flowchart** is added as a further sheet with a 
 own: one box per step with its Roman numeral, joined by arrows or plain lines. Say which step
 follows which, and it draws itself. Two flowcharts can share a sheet, each with its own figure number.
 
+**Several PDFs become one**: drop them together, choose the pages to keep, drag them into order and
+export. The figures can be renumbered in the new order, which glues a white label over every printed
+"FIG. 3" that no longer fits; a single label can be replaced, moved, turned or reworded by hand. The
+old label is covered, not deleted: it stays in the PDF underneath, where a text search finds it.
+
 ## Live app
 
 Served via GitHub Pages — just open the link, nothing to install:

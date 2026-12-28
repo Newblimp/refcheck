@@ -65,7 +65,7 @@ describe('readSheet', () => {
       { x: 500, y: 300, h: 24, says: '12a' },
       { x: 400, y: 850, h: 48, says: 'FIG. 3' },
     ]);
-    expect(r).toEqual({ figs: ['3'], signs: ['10', '12a'], prose: false });
+    expect(r).toMatchObject({ figs: ['3'], signs: ['10', '12a'], prose: false });
   });
 
   it('takes several figures on one sheet, in order', async () => {
@@ -82,6 +82,57 @@ describe('readSheet', () => {
     // Upright, a caption on its side says nothing.
     const r = await readSheet(onSide, net);
     expect(r.figs).toEqual(['7']);
+  });
+
+  it('says where the caption stands, on a sheet lying on its side too', async () => {
+    const at = { x: 400, y: 840, h: 48, w: 180 };
+    const { sheet, net } = scene([{ ...at, says: 'FIG. 7' }]);
+    const {
+      captions: [c],
+    } = await readSheet(sheet, net);
+    expect(c).toMatchObject({ turn: 0, text: 'FIG. #', of: [0] });
+    const px = (v: number) => v * SIDE;
+    expect(px(c.box.x0)).toBeLessThan(400);
+    expect(px(c.box.x1)).toBeGreaterThan(580);
+    expect(px(c.box.y0)).toBeLessThan(840);
+    expect(px(c.box.y1)).toBeGreaterThan(888);
+    expect(px(c.box.y1 - c.box.y0)).toBeLessThan(48 * 2);
+    // Turned clockwise, it stands along the left edge. Which way up is for the real
+    // reader to say: this one reads its block of grey either way.
+    const {
+      captions: [d],
+    } = await readSheet(turned(sheet), net);
+    expect(d.turn % 180).toBe(90);
+    expect(d.box.x0).toBeCloseTo(1 - c.box.y1, 1);
+    expect(d.box.y0).toBeCloseTo(c.box.x0, 1);
+  });
+
+  it('reads a sheet on its side the right way up, though upside down it says something too', async () => {
+    // Read from its other end, the same writing is another figure's.
+    const { sheet, net } = scene([
+      { x: 400, y: 850, h: 48, w: 120, says: 'FIG. 2A' },
+      { x: 520, y: 850, h: 48, w: 120, says: 'FIGA', sure: 0.8 },
+    ]);
+    const once = turned(sheet);
+    for (const [g, turn] of [
+      [once, 90],
+      [turned(turned(once)), 270],
+    ] as const) {
+      const { figs, captions } = await readSheet(g, net);
+      expect(figs).toEqual(['2a']);
+      expect(captions[0].turn).toBe(turn);
+    }
+  });
+
+  it('keeps a note that belongs to the caption, and which figure each one names', async () => {
+    const { captions } = await readScene([
+      { x: 100, y: 800, h: 48, w: 260, says: 'Fig. 2B (Prior Art)' },
+      { x: 100, y: 300, h: 48, says: 'Fig. 2A' },
+    ]);
+    expect(captions.map((c) => [c.text, c.of])).toEqual([
+      ['Fig. #', [0]],
+      ['Fig. # (Prior Art)', [1]],
+    ]);
   });
 
   it('keeps a sign it is not sure of off the list of what is there', async () => {
@@ -101,7 +152,12 @@ describe('readSheet', () => {
       says: 'FIG. 1 shows',
     }));
     const { sheet, net, reads } = scene(lines);
-    expect(await readSheet(sheet, net)).toEqual({ figs: [], signs: [], prose: true });
+    expect(await readSheet(sheet, net)).toEqual({
+      figs: [],
+      signs: [],
+      captions: [],
+      prose: true,
+    });
     expect(reads()).toBe(0);
   });
 
@@ -127,7 +183,7 @@ describe('readSheet', () => {
   });
 
   it('finds nothing on a blank sheet', async () => {
-    expect(await readScene([])).toEqual({ figs: [], signs: [], prose: false });
+    expect(await readScene([])).toEqual({ figs: [], signs: [], captions: [], prose: false });
   });
 });
 

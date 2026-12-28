@@ -1,17 +1,9 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
-import { sizeOn } from '../../logic/figures/autoPlace.ts';
-import { layoutFlow } from '../../logic/figures/flow.ts';
-import { renderSheet } from './engine.ts';
-import { FlowView } from './FlowView.tsx';
+import { memo, useEffect, useRef } from 'react';
+import { activatable } from '../cardProps.ts';
+import { SheetPic, useSheetDrag } from './SheetPic.tsx';
 import type { FigStrings } from '../../figureText.ts';
 import type { Sheet } from '../../logic/figures/model.ts';
 import type { FigSource } from './engine.ts';
-
-const THUMB = 104;
-
-/** Thumbnails are drawn one after the other: thirty at once would keep the
- *  sheet the drafter is waiting for at the back of the queue. */
-let line: Promise<unknown> = Promise.resolve();
 
 interface ThumbProps {
   t: FigStrings;
@@ -28,43 +20,9 @@ interface ThumbProps {
 }
 
 const Thumb = memo(function Thumb(p: ThumbProps) {
-  const { t, sheet, source, name, active, open } = p;
-  const host = useRef<HTMLSpanElement | null>(null);
+  const { t, sheet, name, active, open } = p;
   const card = useRef<HTMLDivElement | null>(null);
-  const flow = useMemo(
-    () => sheet.flow && layoutFlow({ ...sheet, flow: sheet.flow }, sizeOn(sheet, p.size)),
-    [sheet, p.size]
-  );
   const marks = sheet.flow?.charts.flat().length ?? sheet.labels.length;
-
-  useEffect(() => {
-    const el = host.current;
-    if (!el || !source) return;
-    const abort = new AbortController();
-    const draw = () => {
-      const scale = (THUMB / sheet.w) * (window.devicePixelRatio || 1);
-      line = line
-        .then(() => (abort.signal.aborted ? null : renderSheet(source, sheet, scale, abort.signal)))
-        .then((c) => c && el.replaceChildren(c))
-        .catch(() => {});
-    };
-    if (typeof IntersectionObserver === 'undefined') {
-      draw();
-      return () => abort.abort();
-    }
-    const seen = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
-      seen.disconnect();
-      draw();
-    });
-    seen.observe(el);
-    return () => {
-      seen.disconnect();
-      abort.abort();
-    };
-    // Only the drawing counts here, not the labels.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, sheet.id]);
 
   useEffect(() => {
     if (active) card.current?.scrollIntoView?.({ block: 'nearest' });
@@ -72,23 +30,14 @@ const Thumb = memo(function Thumb(p: ThumbProps) {
 
   return (
     <div className={`fig-thumb${active ? ' active' : ''}`} ref={card}>
-      <button
+      {/* Not a <button>: Firefox starts no drag from one. */}
+      <div
         className="fig-thumb-open"
-        onClick={() => p.onOpen(sheet.id)}
         aria-current={active}
         aria-label={name}
+        {...activatable(() => p.onOpen(sheet.id))}
       >
-        <span
-          className="fig-thumb-pic"
-          ref={host}
-          style={{ aspectRatio: `${sheet.w} / ${sheet.h}` }}
-        >
-          {flow && (
-            <svg viewBox={`0 0 ${sheet.w} ${sheet.h}`}>
-              <FlowView layout={flow} />
-            </svg>
-          )}
-        </span>
+        <SheetPic sheet={sheet} source={p.source} size={p.size} width={104} />
         <span className="fig-thumb-name">
           {name}
           <span className="fig-thumb-n">
@@ -96,7 +45,7 @@ const Thumb = memo(function Thumb(p: ThumbProps) {
             {marks || ''}
           </span>
         </span>
-      </button>
+      </div>
       <button
         className="fig-act"
         onClick={() => p.onRemove(sheet.id)}
@@ -119,33 +68,45 @@ export interface SheetStripProps {
   open: Map<number, number | null>;
   onOpen: (id: number) => void;
   onRemove: (id: number) => void;
+  onMove: (id: number, before: number | null) => void;
+  /** Sheets left out, and the way to all of them. */
+  left: number;
+  onPages: () => void;
   onAdd: () => void;
   onAddFlow: () => void;
 }
 
 /** The sheets, in the order they are exported. */
 export const SheetStrip = memo(function SheetStrip(p: SheetStripProps) {
+  const { t } = p;
+  const ids = p.sheets.map((s) => s.id);
+  const drag = useSheetDrag(ids, p.onMove, true);
   return (
-    <nav className="fig-strip" aria-label={p.t.sheetsLbl}>
+    <nav className="fig-strip" aria-label={t.sheetsLbl}>
+      <button className="file-btn" onClick={p.onPages} title={t.pagesHint}>
+        {t.pagesOpen}
+        {p.left > 0 && <small> {t.pagesLeft(p.left)}</small>}
+      </button>
       {p.sheets.map((s) => (
-        <Thumb
-          key={s.id}
-          t={p.t}
-          sheet={s}
-          source={p.sources.get(s.src)}
-          name={p.sheetName(s.id)}
-          size={p.size}
-          active={s.id === p.current}
-          open={p.open.get(s.id) ?? null}
-          onOpen={p.onOpen}
-          onRemove={p.onRemove}
-        />
+        <div key={s.id} {...drag(s.id)}>
+          <Thumb
+            t={t}
+            sheet={s}
+            source={p.sources.get(s.src)}
+            name={p.sheetName(s.id)}
+            size={p.size}
+            active={s.id === p.current}
+            open={p.open.get(s.id) ?? null}
+            onOpen={p.onOpen}
+            onRemove={p.onRemove}
+          />
+        </div>
       ))}
       <button className="file-btn" onClick={p.onAdd}>
-        + {p.t.addMore}
+        + {t.addMore}
       </button>
-      <button className="file-btn" onClick={p.onAddFlow} title={p.t.addFlowHint}>
-        + {p.t.addFlow}
+      <button className="file-btn" onClick={p.onAddFlow} title={t.addFlowHint}>
+        + {t.addFlow}
       </button>
     </nav>
   );

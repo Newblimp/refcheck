@@ -59,6 +59,13 @@ export function textWidth(s: string, size: number): number {
   return (w * size) / 1000;
 }
 
+/** Only what the embedded font has (ttf.ts). */
+export const printable = (s: string): string =>
+  s
+    .replace(/[–—]/g, '-')
+    .replace(/[^\w.,'′/() -]/g, '')
+    .trim();
+
 /** The box a sign occupies, centred on `at`, grown by `pad`. */
 export function labelBox(sign: string, at: Pt, size: number, pad = 0): Box {
   const hw = textWidth(sign, size) / 2 + pad;

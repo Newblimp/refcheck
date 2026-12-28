@@ -25,8 +25,10 @@ export interface AddResult {
   first: number | null;
   /** Names of files that could not be read. */
   failed: string[];
-  /** Pages of prose left out, ready to be added after all. */
-  prose: ReadSheet[];
+  /** How many pages of prose came in left out, to be chosen after all. */
+  prose: number;
+  /** A PDF has come to join another one. */
+  merging: boolean;
 }
 
 export function useFigures(onSaveFailed: () => void) {
@@ -98,21 +100,6 @@ export function useFigures(onSaveFailed: () => void) {
     [set]
   );
 
-  const addRead = useCallback(
-    (read: ReadSheet[]): number | null => {
-      if (!read.length) return null;
-      const before = new Set(live.current.now.sheets.map((s) => s.id));
-      const next = edit((d) =>
-        addSheets(
-          d,
-          read.map((r) => r.sheet)
-        )
-      );
-      return next.sheets.find((s) => !before.has(s.id))?.id ?? null;
-    },
-    [edit]
-  );
-
   const addFiles = useCallback(
     async (files: File[]): Promise<AddResult> => {
       const failed: string[] = [];
@@ -135,13 +122,25 @@ export function useFigures(onSaveFailed: () => void) {
         }
       }
       if (fresh.length) saveSources(fresh).catch(() => failedRef.current());
-      // A whole application dropped in: its drawings are what is wanted here.
+      // A whole application dropped in: its drawings are what is wanted here. The
+      // signs a text mentions are not on a drawing, nor are its figures shown there.
       const isProse = (r: ReadSheet) => r.chars > PROSE_CHARS;
-      const drawings = read.filter((r) => !isProse(r));
-      if (!drawings.length) return { first: addRead(read), failed, prose: [] };
-      return { first: addRead(drawings), failed, prose: read.filter(isProse) };
+      const all = read.every(isProse);
+      const sheets = read.map((r) =>
+        all || !isProse(r) ? r.sheet : { ...r.sheet, figs: '', printed: [], prose: true, off: true }
+      );
+      const before = new Set(live.current.now.sheets.map((s) => s.id));
+      const next = sheets.length ? edit((d) => addSheets(d, sheets)) : live.current.now;
+      return {
+        first: next.sheets.find((s) => !before.has(s.id) && !s.off)?.id ?? null,
+        failed,
+        prose: sheets.filter((s) => s.off).length,
+        merging:
+          fresh.some((f) => f.kind === 'pdf') &&
+          new Set(next.sheets.flatMap((s) => (s.image || s.flow ? [] : s.src))).size > 1,
+      };
     },
-    [addRead]
+    [edit]
   );
 
   return {
@@ -152,7 +151,6 @@ export function useFigures(onSaveFailed: () => void) {
     edit,
     learn,
     addFiles,
-    addRead,
     /** Both return the document as it is afterwards. */
     undo: useCallback(() => {
       set(undo(live.current));

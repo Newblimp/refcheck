@@ -1,7 +1,9 @@
 import { CAP, leaderLine, lineWidth, textWidth } from './geometry.ts';
+import { along, across } from './relabel.ts';
 import type { FlowLayout, Word } from './flow.ts';
 import type { Pt } from './geometry.ts';
 import type { FigLabel } from './model.ts';
+import type { PatchLayout } from './relabel.ts';
 
 // ── THE LABELS AS PDF OPERATORS ──────────────────────────────────────────────
 // One content stream per sheet: vector lines and real text, written in sheet
@@ -58,6 +60,23 @@ export function overlayOps(
     out.push(`1 0 0 -1 ${n(x)} ${n(y)} Tm ${pdfString(l.sign)} Tj`);
   }
   out.push('ET', 'Q');
+  return out.join('\n');
+}
+
+/** White boxes with their writing, to go over the page and under everything else. */
+export function patchOps(patches: PatchLayout[], matrix: number[], font: string): string {
+  const out = ['q', `${invert(matrix).map(n).join(' ')} cm`];
+  for (const { box: b, at: c, size, turn, text } of patches) {
+    const [d, down] = [along(turn), across(turn)];
+    const [back, low] = [textWidth(text, size) / 2, (size * CAP) / 2];
+    const start = { x: c.x - d.x * back + down.x * low, y: c.y - d.y * back + down.y * low };
+    out.push(
+      `1 g ${n(b.x0)} ${n(b.y0)} ${n(b.x1 - b.x0)} ${n(b.y1 - b.y0)} re f`,
+      `0 g BT /${font} ${n(size)} Tf`,
+      `${n(d.x)} ${n(d.y)} ${n(-down.x)} ${n(-down.y)} ${at(start)} Tm ${pdfString(text)} Tj ET`
+    );
+  }
+  out.push('Q');
   return out.join('\n');
 }
 

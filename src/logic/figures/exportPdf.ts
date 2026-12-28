@@ -2,7 +2,8 @@ import { zlibSync } from 'fflate';
 import { PDFDocument, PDFName } from 'pdf-lib';
 import { sizeOn } from './autoPlace.ts';
 import { layoutFlow } from './flow.ts';
-import { flowOps, overlayOps, PRIME_CODE } from './overlay.ts';
+import { flowOps, overlayOps, patchOps, PRIME_CODE } from './overlay.ts';
+import { layoutPatch } from './relabel.ts';
 import { cutDown } from './ttf.ts';
 import type { PDFPage, PDFRef } from 'pdf-lib';
 import type { FigDoc, Sheet } from './model.ts';
@@ -160,8 +161,13 @@ export async function exportFigures(input: ExportInput): Promise<ExportOutput> {
         await drawRaster(page, sheet, await raster(sheet));
       }
     }
-    if (!sheet.flow && !sheet.labels.length) continue;
+    const patches = sheet.patches ?? [];
+    if (!sheet.flow && !sheet.labels.length && !patches.length) continue;
     const key = page.node.newFontDictionary('RefSign', font).decodeText();
+    if (patches.length) {
+      const its = patches.map((p) => layoutPatch(sheet.figs, p));
+      write(page, patchOps(its, matrix, key));
+    }
     const size = sizeOn(sheet, figs.size);
     // A flowchart is drawn here, and nothing can be placed on it.
     if (sheet.flow)

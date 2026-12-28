@@ -14,22 +14,32 @@ import {
   addChart,
   addFlow,
   addLabels,
+  dropOff,
+  editPatch,
   editSteps,
   findSheet,
+  glue,
   isLoose,
+  kept,
+  moveSheet,
+  overPrinted,
+  patchFor,
   patchLabels,
   removeLabel,
   removeChart,
-  removeSheet,
   renumber,
+  renumberFigs,
   setArrows,
   setFigs,
+  setOff,
   toggleSkip,
+  writePatch,
 } from '../../logic/figures/model.ts';
 import { asSign, typeKey } from '../../logic/figures/typeSign.ts';
 import { localArial } from './arial.ts';
 import { inkMap, rasterFor } from './engine.ts';
 import { FlowPanel } from './FlowPanel.tsx';
+import { Pages } from './Pages.tsx';
 import { SheetStrip } from './SheetStrip.tsx';
 import { SignPalette } from './SignPalette.tsx';
 import { Stage } from './Stage.tsx';
@@ -43,8 +53,8 @@ import type { InkMap } from '../../logic/figures/autoPlace.ts';
 import type { Placement, SignName } from '../../logic/figures/check.ts';
 import type { Pt } from '../../logic/figures/geometry.ts';
 import type { FigDoc, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
+import type { NewPatch } from '../../logic/figures/relabel.ts';
 import type { Typed } from '../../logic/figures/typeSign.ts';
-import type { ReadSheet } from './engine.ts';
 import type { StepChange } from './FlowPanel.tsx';
 import type { Armed, Proposal, Zoom } from './Stage.tsx';
 
@@ -67,8 +77,9 @@ export interface FiguresProps {
 }
 
 /** What the next click places, when the drafter has said so. `off` means they
- *  pressed Escape; null means they have not said, and the queue decides. */
-type Pick = { sign: string; term?: string } | { label: number } | 'off' | null;
+ *  pressed Escape, `cover` that a figure label is next; null means they have not
+ *  said, and the queue decides. */
+type Pick = { sign: string; term?: string } | { label: number } | 'off' | 'cover' | null;
 
 interface Notice {
   kind: 'ok' | 'warn' | 'error';
@@ -98,7 +109,12 @@ export function Figures(props: FiguresProps) {
   const figs = useFigures(
     useCallback(() => setNotice({ kind: 'error', text: (s) => ({ title: s.saveFailed }) }), [])
   );
-  const { doc, edit, addFiles, addRead, sources, ready } = figs;
+  const { edit, addFiles, sources, ready } = figs;
+  // Everything here works on the pages that are in; only the overview shows the rest.
+  const all = figs.doc;
+  const doc = useMemo(() => kept(all), [all]);
+  const left = all.sheets.length - doc.sheets.length;
+  const [arranging, setArranging] = useState(false);
 
   const [currentId, setCurrentId] = useState<number | null>(null);
   const sheet = findSheet(doc, currentId) ?? doc.sheets[0] ?? null;
@@ -121,22 +137,20 @@ export function Figures(props: FiguresProps) {
   const typeRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (ready) onCount(doc.sheets.length);
-  }, [ready, doc.sheets.length, onCount]);
+    if (ready) onCount(all.sheets.length);
+  }, [ready, all.sheets.length, onCount]);
 
   // ── Reading scans ──
-  const proseOut = useRef<ReadSheet[]>([]);
-  const offerProse = (pages: ReadSheet[]) => {
-    proseOut.current = [...proseOut.current, ...pages];
-    const all = proseOut.current;
+  const proseOut = useRef(0);
+  const offerProse = (more: number) => {
+    const n = (proseOut.current += more);
     setNotice({
       kind: 'ok',
-      text: (s) => ({ title: s.proseLeft(all.length) }),
+      text: (s) => ({ title: s.proseLeft(n) }),
       action: {
         label: (s) => s.proseAdd,
         run: () => {
-          proseOut.current = [];
-          addRead(all);
+          setArranging(true);
           setNotice(null);
         },
       },
@@ -149,7 +163,7 @@ export function Figures(props: FiguresProps) {
     sources,
     current: sheet?.id ?? null,
     learn: figs.learn,
-    onProse: offerProse,
+    onProse: () => offerProse(1),
   });
 
   // ── The check ──
@@ -187,14 +201,15 @@ export function Figures(props: FiguresProps) {
 
   const sheetName = useCallback(
     (id: number) => {
-      const i = doc.sheets.findIndex((s) => s.id === id);
-      const s = doc.sheets[i];
+      const s = findSheet(all, id);
       const f = s?.figs.trim();
       // Only counted: say so until somebody has read or confirmed it. The caption of
       // a flowchart is written by us, so there is nothing to confirm.
-      return f ? t.fig(f) + (s?.from === 'count' && !s.flow ? '?' : '') : t.sheet(i + 1);
+      return f
+        ? t.fig(f) + (s?.from === 'count' && !s.flow ? '?' : '')
+        : t.sheet(doc.sheets.findIndex((x) => x.id === id) + 1);
     },
-    [doc.sheets, t]
+    [all, doc, t]
   );
 
   // ── Which sign is next ──
@@ -206,7 +221,7 @@ export function Figures(props: FiguresProps) {
     [sheet]
   );
   const armed = useMemo<Armed | null>(() => {
-    if (!sheet || sheet.flow || pick === 'off') return null;
+    if (!sheet || sheet.flow || pick === 'off' || pick === 'cover') return null;
     const arm = (sign: string, term = names.get(sign) ?? ''): Armed => ({
       sign,
       term,
@@ -317,7 +332,7 @@ export function Figures(props: FiguresProps) {
     if (!sheet) return;
     edit((d) => removeLabel(d, sheet.id, id));
     setSel(null);
-    if (pick && pick !== 'off' && 'label' in pick) setPick(null);
+    if (pick && typeof pick !== 'string' && 'label' in pick) setPick(null);
   };
   const onRename = (id: number, sign: string) => onPatch(id, { sign, term: names.get(sign) ?? '' });
   const onSelect = (id: number | null) => {
@@ -326,6 +341,23 @@ export function Figures(props: FiguresProps) {
     const l = loose.find((x) => x.id === id);
     if (l) setPick({ label: l.id });
   };
+  // ── Figure labels over the printed ones ──
+  const onGlue = (patches: NewPatch[]) => {
+    if (!sheet) return;
+    const next = edit((d) => glue(d, sheet.id, patches));
+    setPick(null);
+    setSel({ id: next.seq, picked: true });
+  };
+  /** Over the printed label where that was found, else wherever the drafter says. */
+  const onCover = () => {
+    const printed = sheet ? overPrinted(sheet) : [];
+    if (printed.length) return onGlue(printed);
+    setSel(null);
+    setPick(pick === 'cover' ? null : 'cover');
+  };
+  const onEditPatch = (id: number, change: Partial<NewPatch>) =>
+    sheet && edit((d) => editPatch(d, sheet.id, id, change));
+
   /** The number picked out by hand — not the one that was merely placed last. An
    *  arrow for the device and lines for its parts is the usual mix, and choosing
    *  the style of the next sign must not restyle the one before it. */
@@ -371,7 +403,28 @@ export function Figures(props: FiguresProps) {
     const s = doc.sheets[index + by];
     if (s) openSheet(s.id);
   };
-  const onRemoveSheet = useCallback((id: number) => void edit((d) => removeSheet(d, id)), [edit]);
+  const onOff = useCallback(
+    (ids: number[], off: boolean) => void edit((d) => setOff(d, ids, off)),
+    [edit]
+  );
+  const onLeaveOut = useCallback((id: number) => onOff([id], true), [onOff]);
+  const onMove = useCallback(
+    (id: number, before: number | null) => void edit((d) => moveSheet(d, id, before)),
+    [edit]
+  );
+  const onPages = useCallback(() => setArranging(true), []);
+  const onRenumberFigs = () => {
+    const after = kept(edit(renumberFigs));
+    const changed = after.sheets.filter((s) => !s.flow && s.figs !== findSheet(doc, s.id)?.figs);
+    const bare = changed.filter((s) => !s.patches?.length).map((s) => s.figs);
+    setNotice({
+      kind: 'ok',
+      text: (s) => ({
+        title: s.renumbered(changed.length - bare.length),
+        lines: bare.length ? [s.renumberBare(bare.map(s.fig))] : [],
+      }),
+    });
+  };
   const onJump = useCallback(
     (at: Placement) => {
       openSheet(at.sheet);
@@ -475,16 +528,17 @@ export function Figures(props: FiguresProps) {
   const take = async (files: File[]) => {
     setBusy('reading');
     setNotice(null);
-    proseOut.current = [];
-    const { first, failed, prose } = await addFiles(files);
+    proseOut.current = 0;
+    const { first, failed, prose, merging } = await addFiles(files);
     setBusy(null);
     if (first !== null) openSheet(first);
+    if (merging) setArranging(true);
     if (failed.length)
       setNotice({
         kind: 'error',
         text: (s) => ({ title: s.failed(failed), lines: [s.failedHint] }),
       });
-    else if (prose.length) offerProse(prose);
+    else if (prose) offerProse(prose);
   };
   const takeRef = useRef(take);
   takeRef.current = take;
@@ -537,11 +591,11 @@ export function Figures(props: FiguresProps) {
           return src ? rasterFor(src, s) : Promise.reject(new Error('file is gone'));
         },
       });
-      // Named after the PDF the drawings came in; one image of several says
-      // nothing about the set.
-      const from = doc.sheets.find((s) => !s.image && !s.flow);
-      const base = from && sources.get(from.src)?.name.replace(/\.[^.]+$/, '');
-      const name = `${base || 'figures'}-signs.pdf`;
+      // Named after the PDF the drawings came in; one of several, or an image,
+      // says nothing about the set.
+      const [from, more] = [...used];
+      const base = sources.get(from ?? '')?.name.replace(/\.[^.]+$/, '');
+      const name = more ? 'merged-figures.pdf' : `${base || 'figures'}-signs.pdf`;
       download(out.bytes, name, 'application/pdf');
       const gaps = {
         missing: check.missing.map((s) => s.sign),
@@ -570,9 +624,9 @@ export function Figures(props: FiguresProps) {
    *  sign that lost its place (or its line) ready to be placed again. */
   const travel = (move: () => FigDoc) => () => {
     const after = move();
-    const changed = after.sheets.filter((s) => findSheet(doc, s.id) !== s);
+    const changed = kept(after).sheets.filter((s) => findSheet(all, s.id) !== s);
     const at = changed.length === 1 ? changed[0] : findSheet(after, sheet?.id ?? null);
-    const before = at && findSheet(doc, at.id);
+    const before = at && findSheet(all, at.id);
     if (at && before && at !== before) {
       if (at.id !== sheet?.id) openSheet(at.id);
       const again = before.labels.filter((l) => {
@@ -605,9 +659,18 @@ export function Figures(props: FiguresProps) {
     if (e.ctrlKey || e.metaKey || e.altKey || !sheet) return;
     const el = e.target instanceof Element ? e.target : null;
     if (el?.closest('input,textarea,select,[role=dialog]')) return;
+    if (arranging) {
+      if (e.key === 'Escape') setArranging(false);
+      return;
+    }
     const nudge = (x: number, y: number) => {
       const l = sheet.labels.find((q) => q.id === sel?.id);
       if (l) onPatch(l.id, { x: l.x + x * 2, y: l.y + y * 2, auto: false });
+      const b = sheet.patches?.find((q) => q.id === sel?.id)?.box;
+      if (b && sel) {
+        const box = { x0: b.x0 + x * 2, y0: b.y0 + y * 2, x1: b.x1 + x * 2, y1: b.y1 + y * 2 };
+        onEditPatch(sel.id, { box });
+      }
     };
     const act = (): boolean => {
       if (flow) {
@@ -697,7 +760,7 @@ export function Figures(props: FiguresProps) {
         </span>
       )}
       <span className="imp-actions">
-        {notice.action && (
+        {notice.action && !arranging && (
           <button className="restore-btn" onClick={notice.action.run}>
             {notice.action.label(t)}
           </button>
@@ -717,6 +780,32 @@ export function Figures(props: FiguresProps) {
     </div>
   );
 
+  if (arranging && all.sheets.length)
+    return shell(
+      <Pages
+        t={t}
+        doc={all}
+        sources={sources}
+        sheetName={sheetName}
+        reading={reading.left > 0}
+        onOff={onOff}
+        onMove={onMove}
+        onRenumber={onRenumberFigs}
+        onForget={() => {
+          edit(dropOff);
+          if (!doc.sheets.length) setArranging(false);
+        }}
+        onOpen={(id) => {
+          openSheet(id);
+          setArranging(false);
+        }}
+        onAdd={props.onChoose}
+        onExport={() => void doExport()}
+        onClose={() => setArranging(false)}
+        busy={!!busy}
+      />
+    );
+
   if (!sheet)
     return shell(
       <main className="figs-empty">
@@ -725,6 +814,11 @@ export function Figures(props: FiguresProps) {
         <button className="fig-main-btn" onClick={props.onChoose} disabled={!!busy}>
           {t.choose}
         </button>
+        {left > 0 && (
+          <button className="file-btn" onClick={onPages}>
+            {t.pagesPick(left)}
+          </button>
+        )}
         <button className="file-btn" onClick={onAddFlow} disabled={!ready} title={t.addFlowHint}>
           {t.emptyFlow}
         </button>
@@ -798,6 +892,16 @@ export function Figures(props: FiguresProps) {
               <span title={t.countedHint}>?</span>
             )}
           </label>
+          {!flow && (
+            <button
+              className="fig-all"
+              aria-pressed={pick === 'cover'}
+              onClick={onCover}
+              title={t.coverTitle}
+            >
+              {t.cover}
+            </button>
+          )}
           {reading.left > 0 && (
             <span className="fig-note" role="status" title={t.scanHint}>
               {t.scanning(reading.total - reading.left + 1, reading.total)}
@@ -923,10 +1027,16 @@ export function Figures(props: FiguresProps) {
           }}
           hot={hot}
           bad={bad}
+          cover={pick === 'cover' ? (where) => patchFor(doc, sheet, where, size) : null}
+          onGlue={(p) => onGlue([p])}
+          onEditPatch={onEditPatch}
+          onWrite={(id, text) => edit((d) => writePatch(d, sheet.id, id, text))}
         />
         <div className="fig-hint" role="status">
           {flow ? (
             <span>{t.flowHint}</span>
+          ) : pick === 'cover' ? (
+            <span>{t.coverHint}</span>
           ) : armed ? (
             <>
               <span>
@@ -962,7 +1072,10 @@ export function Figures(props: FiguresProps) {
         sheetName={sheetName}
         open={openCounts}
         onOpen={openSheet}
-        onRemove={onRemoveSheet}
+        onRemove={onLeaveOut}
+        onMove={onMove}
+        left={left}
+        onPages={onPages}
         onAdd={props.onChoose}
         onAddFlow={onAddFlow}
       />

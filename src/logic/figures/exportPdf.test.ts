@@ -4,10 +4,11 @@ import { PDFDocument, degrees } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { exportFigures } from './exportPdf.ts';
 import { layOutImage } from './imageSheet.ts';
-import { flowOps, invert, overlayOps, pdfString } from './overlay.ts';
+import { flowOps, invert, overlayOps, patchOps, pdfString } from './overlay.ts';
 import { layoutFlow } from './flow.ts';
 import { CAP, textWidth } from './geometry.ts';
-import { addChart, addFlow, addLabels, setArrows } from './model.ts';
+import { addChart, addFlow, addLabels, glue, kept, moveSheet, setArrows, setOff } from './model.ts';
+import { layoutPatch } from './relabel.ts';
 import { docOf, labelOf } from './fixture.ts';
 import type { Raster } from './exportPdf.ts';
 import type { FigDoc } from './model.ts';
@@ -166,6 +167,91 @@ describe('exportFigures', () => {
     });
     expect(out.rasterized).toEqual([1]);
     expect((await open(out.bytes)).numPages).toBe(1);
+  });
+});
+
+describe('exportFigures: a label glued over the printed one', () => {
+  it('stands on a white box in its place, whichever way page and writing are turned', async () => {
+    const bytes = await source([
+      {},
+      { rotate: 90 },
+      { rotate: 180 },
+      { rotate: 270, crop: [50, 60, 400, 500] },
+    ]);
+    let doc = await sheetsOf(bytes);
+    const turns = [0, 90, 180, 270] as const;
+    doc.sheets.forEach((s, i) => {
+      const box =
+        i % 2 ? { x0: 200, y0: 90, x1: 225, y1: 190 } : { x0: 90, y0: 200, x1: 190, y1: 225 };
+      doc = glue(doc, s.id, [{ box, turn: turns[i], text: 'Figur #' }]);
+    });
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([['a', bytes]]),
+      arial: null,
+      font,
+      raster: noRaster,
+    });
+    for (let i = 0; i < 4; i++) {
+      const s = doc.sheets[i];
+      const p = await (await open(out.bytes)).getPage(i + 1);
+      const v = p.getViewport({ scale: 1 });
+      const it = (await p.getTextContent()).items.find(
+        (t) => 'str' in t && t.str === `Figur ${i + 1}`
+      );
+      if (!it || !('str' in it)) throw new Error(`page ${i}: no label`);
+      const [a, b, , , e, f] = it.transform;
+      const [x0, y0] = v.convertToViewportPoint(e, f);
+      const [x1, y1] = v.convertToViewportPoint(e + a, f + b);
+      const way = (Math.round((Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI) + 360) % 360;
+      expect(way, `page ${i}`).toBe(turns[i]);
+      const l = layoutPatch(s.figs, s.patches![0]);
+      // Its middle along the writing is the middle of the box.
+      const half = textWidth(l.text, l.size) / 2;
+      const rad = (turns[i] * Math.PI) / 180;
+      const up = (l.size * CAP) / 2;
+      expect(x0 + Math.cos(rad) * half + Math.sin(rad) * up).toBeCloseTo(l.at.x, 0);
+      expect(y0 + Math.sin(rad) * half - Math.cos(rad) * up).toBeCloseTo(l.at.y, 0);
+    }
+  });
+
+  it('is painted white first, under the signs, and written afterwards', () => {
+    const doc = glue(docOf({ figs: '3' }), 1, [
+      { box: { x0: 100, y0: 700, x1: 200, y1: 725 }, turn: 0, text: 'Fig. # (Prior Art)' },
+    ]);
+    const [s] = doc.sheets;
+    const ops = patchOps([layoutPatch(s.figs, s.patches![0])], [1, 0, 0, -1, 0, 842], 'F');
+    expect(ops.indexOf('1 g')).toBeLessThan(ops.indexOf(' re f'));
+    expect(ops.indexOf(' re f')).toBeLessThan(ops.indexOf('0 g BT'));
+    expect(ops).toContain(String.raw`(Fig. 3 \(Prior Art\)) Tj`);
+  });
+});
+
+describe('exportFigures: several files', () => {
+  it('writes the chosen pages of all of them in the order given', async () => {
+    const make = async (names: string[]) => {
+      const pdf = await PDFDocument.create();
+      for (const n of names) pdf.addPage([595, 842]).drawText(n, { x: 100, y: 100, size: 12 });
+      return pdf.save();
+    };
+    let doc = docOf(
+      ...[0, 1, 2].map((page) => ({ src: 'a', page, figs: '1' })),
+      ...[0, 1].map((page) => ({ src: 'b', page, figs: '1' }))
+    );
+    doc = kept(setOff(moveSheet(doc, 5, 1), [2], true));
+    const out = await exportFigures({
+      doc,
+      pdfs: new Map([
+        ['a', await make(['a1', 'a2', 'a3'])],
+        ['b', await make(['b1', 'b2'])],
+      ]),
+      arial: null,
+      font,
+      raster: noRaster,
+    });
+    const said = await Promise.all([0, 1, 2, 3].map((i) => textOf(out.bytes, i)));
+    expect(said.map((t) => t.map((x) => x.str).join())).toEqual(['b2', 'a1', 'a3', 'b1']);
+    expect((await open(out.bytes)).numPages).toBe(4);
   });
 });
 
