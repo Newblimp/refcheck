@@ -48,7 +48,7 @@ export interface Budgets {
  */
 export const BUDGETS: Budgets = {
   critical: 50 * 1024,
-  total: 110 * 1024,
+  total: 120 * 1024,
   engine: 720 * 1024,
   scan: 9 * 1024 * 1024,
 };

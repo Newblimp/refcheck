@@ -35,6 +35,29 @@ export function para(text: string, opts: ParaOpts = {}): string {
   return `<w:p>${pPr}<w:r>${rPr}<w:t xml:space="preserve">${esc}</w:t></w:r></w:p>`;
 }
 
+/** One level of a list in word/numbering.xml. */
+export const level = (ilvl: number, text: string, format = 'decimal', more = ''): string =>
+  `<w:lvl w:ilvl="${ilvl}"><w:start w:val="1"/><w:numFmt w:val="${format}"/>${more}` +
+  `<w:lvlText w:val="${text}"/></w:lvl>`;
+
+/** An `<w:abstractNum>` and the `<w:num>` with the same id that uses it. */
+export const list = (id: number, ...levels: string[]): { abstract: string; num: string } => ({
+  abstract: `<w:abstractNum w:abstractNumId="${id}">${levels.join('')}</w:abstractNum>`,
+  num: `<w:num w:numId="${id}"><w:abstractNumId w:val="${id}"/></w:num>`,
+});
+
+/** word/numbering.xml. Word wants every abstractNum before the first num. */
+export const numberingXml = (lists: { abstract: string; num: string }[]): string =>
+  `<w:numbering>${lists.map((l) => l.abstract).join('')}${lists.map((l) => l.num).join('')}</w:numbering>`;
+
+/** The lists every fixture document has: 1 to 8 are "1." / "a)", 9 has bullets. */
+const LISTS = [
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((id) =>
+    list(id, level(0, '%1.'), level(1, '%2)', 'lowerLetter'))
+  ),
+  list(9, level(0, '•', 'bullet')),
+];
+
 export function documentXml(body: string): string {
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -89,6 +112,7 @@ export function makeDocx(body: string, extra: Record<string, Uint8Array> = {}): 
     '[Content_Types].xml': strToU8('<Types/>'),
     '_rels/.rels': strToU8('<Relationships/>'),
     'word/document.xml': strToU8(documentXml(body)),
+    'word/numbering.xml': strToU8(numberingXml(LISTS)),
     'word/header1.xml': strToU8(documentXml(para('PATENT ATTORNEYS LLP — CONFIDENTIAL'))),
     'word/footer1.xml': strToU8(documentXml(para('Page 1 of 9'))),
     'word/comments.xml': strToU8(documentXml(para('Reviewer: check sign 12 here'))),

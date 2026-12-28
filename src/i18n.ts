@@ -10,11 +10,17 @@ import type { Lang } from './logic/constants.ts';
 
 /** What `expDiffAt` needs to know about a failed export verification. */
 export interface ExportDiffSummary {
-  section: 'description' | 'claims';
+  section: 'description' | 'claims' | 'signList';
   /** 1-based line number within that section. */
   line: number;
   expected: string;
   actual: string;
+}
+
+/** What `expRenumbered` needs: a claim's number in the buffer and in Word. */
+export interface RenumberedClaim {
+  typed: number;
+  word: number;
 }
 
 const en = {
@@ -108,8 +114,9 @@ const en = {
   impNoDesc: 'No “Detailed description” heading found — imported the whole document',
   impNoClaims: 'No claims heading found — claims buffer left empty',
   impRenumbered: (n: number) =>
-    `${n} auto-numbered claim${n === 1 ? '' : 's'} renumbered for checking`,
-  impUnusualNum: 'Multi-level claim numbering — please check the claim numbers',
+    `${n} claim number${n === 1 ? '' : 's'} taken from Word’s own numbering`,
+  impUnusualNum:
+    'Some claims have no plain number in Word (but “1.2.” or “IV.”, say) — please check them',
   impConfirm: 'Replace the current description and claims text?',
   impErrLegacy: 'Legacy .doc files cannot be read. Please save as .docx and try again.',
   impErrUnsupported: 'Only .docx files (text), PDFs and images (figures) can be opened.',
@@ -124,15 +131,13 @@ const en = {
   paneShowRef: 'Show the reference list',
   paneHideSigns: 'Hide the reference signs',
   paneShowSigns: 'Show the reference signs',
-  expBtn: 'Export .docx',
+  expBtn: (ext: string) => `Export ${ext}`,
   expFresh: 'Export .docx (new file)',
   expTitleRound:
-    'Writes your edits back into the imported file; only changed paragraphs are rewritten',
+    'Writes your edits back into the imported file; everything else in it stays as it is',
   expTitleFresh: 'No imported file in this session — generates a new .docx from the two buffers',
   expRefNoSection:
     'Exported — but your reference list was not written back: the imported file has no reference-sign section to update.',
-  expRefAmbiguous:
-    'Exported — but your reference list was not written back: it could not be told apart from the description in the imported file.',
   expRefTable:
     'Exported — but your reference list was not written back: it is a table in the imported file, and editing it as text would move entries between cells.',
   expErrFailed:
@@ -140,7 +145,12 @@ const en = {
   expErrUnverified:
     'The exported file was downloaded, but reading it back did not reproduce your text exactly. Please check it before filing.',
   expDiffAt: (d: ExportDiffSummary) =>
-    `${d.section === 'claims' ? 'Claims' : 'Description'} line ${d.line}: expected “${d.expected}”, file has “${d.actual}”`,
+    `${d.section === 'claims' ? 'Claims' : d.section === 'signList' ? 'Reference list' : 'Description'} line ${d.line}: expected “${d.expected}”, file has “${d.actual}”`,
+  expTouched: 'Something you did not edit was changed as well.',
+  expRenumbered: (r: RenumberedClaim) =>
+    `Exported — but Word numbers these claims itself: your claim ${r.typed} is claim ${r.word} there. Please check the references to it.`,
+  expNotesLost: (n: number) =>
+    `Exported — ${n} footnote${n === 1 ? '' : 's'} or comment${n === 1 ? '' : 's'} went with paragraphs you deleted.`,
   storageFull:
     'This text is too large to save in the browser — it will not survive a refresh. Export to .docx to keep it.',
   dismiss: 'Dismiss',
@@ -276,8 +286,10 @@ const de: Strings = {
   impNoDesc:
     'Keine Überschrift „Detaillierte Beschreibung“ gefunden — gesamtes Dokument importiert',
   impNoClaims: 'Keine Anspruchsüberschrift gefunden — Anspruchsfeld bleibt leer',
-  impRenumbered: (n) => `${n} automatisch nummerierte Ansprüche für die Prüfung neu nummeriert`,
-  impUnusualNum: 'Mehrstufige Anspruchsnummerierung — bitte Anspruchsnummern prüfen',
+  impRenumbered: (n) =>
+    `${n} Anspruchsnummer${n === 1 ? '' : 'n'} aus der Nummerierung von Word übernommen`,
+  impUnusualNum:
+    'Einige Ansprüche haben in Word keine einfache Nummer (sondern etwa „1.2.“ oder „IV.“) — bitte prüfen',
   impConfirm: 'Vorhandenen Text in Beschreibung und Ansprüchen ersetzen?',
   impErrLegacy: 'Alte .doc-Dateien können nicht gelesen werden. Bitte als .docx speichern.',
   impErrUnsupported:
@@ -290,16 +302,14 @@ const de: Strings = {
   paneShowRef: 'Bezugszeichenliste einblenden',
   paneHideSigns: 'Bezugszeichen ausblenden',
   paneShowSigns: 'Bezugszeichen einblenden',
-  expBtn: '.docx exportieren',
+  expBtn: (ext) => `${ext} exportieren`,
   expFresh: '.docx exportieren (neue Datei)',
   expTitleRound:
-    'Schreibt die Änderungen in die importierte Datei zurück; nur geänderte Absätze werden neu geschrieben',
+    'Schreibt die Änderungen in die importierte Datei zurück; alles Übrige darin bleibt, wie es ist',
   expTitleFresh:
     'Keine importierte Datei in dieser Sitzung — erzeugt eine neue .docx aus beiden Feldern',
   expRefNoSection:
     'Exportiert — die Bezugszeichenliste wurde jedoch nicht zurückgeschrieben: die importierte Datei enthält keinen Bezugszeichen-Abschnitt.',
-  expRefAmbiguous:
-    'Exportiert — die Bezugszeichenliste wurde jedoch nicht zurückgeschrieben: sie ließ sich in der importierten Datei nicht von der Beschreibung trennen.',
   expRefTable:
     'Exportiert — die Bezugszeichenliste wurde jedoch nicht zurückgeschrieben: sie ist in der importierten Datei eine Tabelle, und eine Bearbeitung als Text würde Einträge zwischen Zellen verschieben.',
   expErrFailed:
@@ -307,7 +317,12 @@ const de: Strings = {
   expErrUnverified:
     'Die Datei wurde heruntergeladen, beim erneuten Einlesen ergab sich jedoch nicht exakt Ihr Text. Bitte vor der Einreichung prüfen.',
   expDiffAt: (d) =>
-    `${d.section === 'claims' ? 'Ansprüche' : 'Beschreibung'}, Zeile ${d.line}: erwartet „${d.expected}“, Datei enthält „${d.actual}“`,
+    `${d.section === 'claims' ? 'Ansprüche' : d.section === 'signList' ? 'Bezugszeichenliste' : 'Beschreibung'}, Zeile ${d.line}: erwartet „${d.expected}“, Datei enthält „${d.actual}“`,
+  expTouched: 'Dabei wurde auch etwas geändert, das Sie nicht bearbeitet haben.',
+  expRenumbered: (r) =>
+    `Exportiert — Word nummeriert diese Ansprüche jedoch selbst: Ihr Anspruch ${r.typed} ist dort Anspruch ${r.word}. Bitte die Rückbezüge darauf prüfen.`,
+  expNotesLost: (n) =>
+    `Exportiert — mit gelöschten Absätzen ${n === 1 ? 'entfiel eine Fußnote oder ein Kommentar' : `entfielen ${n} Fußnoten oder Kommentare`}.`,
   storageFull:
     'Dieser Text ist zu groß zum Speichern im Browser — er überlebt keinen Neuladen. Zum Sichern als .docx exportieren.',
   dismiss: 'Schließen',

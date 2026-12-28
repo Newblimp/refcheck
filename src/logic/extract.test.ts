@@ -1230,3 +1230,17 @@ describe('bracketed paragraph numbers', () => {
     expect(res.bareTerms.some((b) => b.termStem === 'hous')).toBe(true);
   });
 });
+
+describe('a decimal at the start of a line', () => {
+  it('is no claim of its own', () => {
+    const res = extractData(
+      '1. A sheet (10) of a thickness of\n2.5 mm or more.\n2. The sheet (10) of claim 1.',
+      'en',
+      {},
+      true,
+      true
+    );
+    expect(must(res.claimGraph).claims.map((c) => c.num)).toEqual([1, 2]);
+    expect(res.numErrors).toEqual([]);
+  });
+});

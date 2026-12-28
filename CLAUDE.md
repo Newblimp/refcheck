@@ -105,19 +105,35 @@ src/
     ctxMenuItems.ts     What the right-click menu offers — pure, per-category on purpose
     signFix.ts          suggestSign — the sign a term usually carries
     scrollSync.ts       backdropScroll (overscroll split) + centerOffset
+    quantity.ts         isQuantity — "2.5 mm" and "5 %" are no signs, "10,12" is a list of two
     escape.ts           escapeMarkup (HTML/XML text)
-    blankEdges.ts       blankEdges / trimBlankEdges — docSplit and docx/write MUST agree
-    fileKind.ts         fileKind alone, so classifying a drop needs no .docx chunk
-    headings.ts         SECTION_KINDS + EN/DE heading dictionary (data) + matchHeading
-    docSplit.ts         splitPatentDoc — document model → disjoint section buffers
+    blankEdges.ts       bufferLines — paragraphs → buffer lines without the blank edges, by LINE.
+                        docSplit, docx/write and docx/verify MUST all go through it
+    fileKind.ts         fileKind / wordExt alone, so classifying a drop needs no .docx chunk
+    headings.ts         SECTION_KINDS + EN/DE heading dictionary and patterns (data) +
+                        matchHeading, which judges a line by its words alone
+    docSplit.ts         splitPatentDoc — document model → disjoint section buffers; `locate`
+                        chooses among the headings by what stands around them; readSections —
+                        the text of sections already located
     detectLang.ts       detectLang (headings first, stopwords second)
     importDoc.ts        importPatentDoc / exportPatentDoc — the seam App calls (lazy chunk)
     docx/read.ts        readDocx / docxXmlToParagraphs — the ONLY OOXML-aware reader
-    docx/write.ts       planEdits / orderSplices / writeDocx / createDocx
-    docx/lineDiff.ts    alignLines — which imported line became which edited line
+    docx/numbering.ts   Which number Word shows where: numbering.xml + styles.xml, counted over
+                        the whole document (`Para.item`)
+    docx/write.ts       planEdits / planDocx / orderSplices / spliceDocx / createDocx
+    docx/paraXml.ts     editParagraph — new text into the runs that are there; newParagraph;
+                        mustStay — what a deleted paragraph must not take with it; endBreaks —
+                        the page and section breaks a paragraph ends with, taken off it
+    docx/lineDiff.ts    alignLines — which imported line became which edited line: unchanged ones,
+                        then similar ones, then by position; claims are paired by `claimKey`,
+                        their text without WHICH number they have
+    docx/textDiff.ts    textEdits — what changed inside one paragraph
+    docx/pairs.ts       commonPairs / bestChain — what both diffs pair with. Too long for a table,
+                        they start from the lines that occur once
     docx/claimNumbering.ts  conformClaim — Word list numbers vs typed numbers
     docx/xmlText.ts     xmlText — the ONLY producer of <w:t> content
-    docx/verify.ts      verifyExport — re-reads the file and compares with the buffers
+    docx/verify.ts      verifyExport — re-reads the file, compares it with the buffers, and
+                        everything nobody edited with the source
     docx/fixture.ts     Test helper: real .docx bytes in memory; xmlFault checks
                         well-formedness (the reader is a tag scanner and cannot)
     beeFlight.ts        The bee's motion model (lazy chunk only — nothing eager imports it)
@@ -197,11 +213,13 @@ src/
 | `buildRefList()` / `parseRefList()` / `reconcileRefList()`           | `logic/reflist.ts`, `refListParse.ts`, `reconcile.ts` | Derived list; the drafter's list; the diff between them                                         |
 | `listTermIndex()` / `listExtra()` / `appliedListTerms()`             | `logic/listTerms.ts`                                  | Multi-word terms from the list (`sig` = content signature); how many extra words; which applied |
 | `isSignToken()` / `compareSigns()` / `signVal()`                     | `logic/constants.ts`                                  | What counts as a sign (Arabic or Roman step); sort — all Arabic first, Roman grouped last       |
-| `isClaimNumber()` / `startsWithClaimNumber()` / `stripClaimNumber()` | `logic/constants.ts`                                  | Line-leading claim numbers — docSplit and the writer must agree exactly                         |
+| `isClaimNumber()` / `startsWithClaimNumber()` / `stripClaimNumber()` | `logic/constants.ts`                                  | Line-leading claim numbers, never a decimal (`2.5 mm`) — all users must agree exactly           |
 | `backdropScroll()` / `centerOffset()`                                | `logic/scrollSync.ts`                                 | Overscroll split; where to scroll so a span lands mid-editor                                    |
 | `matchHeading()` / `splitPatentDoc()` / `detectLang()`               | `logic/headings.ts`, `docSplit.ts`, `detectLang.ts`   | Section detection, buffer split, language                                                       |
 | `readDocx()` / `writeDocx()` / `planEdits()` / `orderSplices()`      | `logic/docx/read.ts`, `write.ts`                      | The OOXML edge                                                                                  |
 | `alignLines()` / `conformClaim()` / `xmlText()` / `verifyExport()`   | `logic/docx/*`                                        | Line diff; claim-number placement; legal `<w:t>` text; read-back check                          |
+| `editParagraph()` / `textEdits()` / `numberParagraphs()`             | `logic/docx/*`                                        | Edits inside the runs of a paragraph; the word diff behind it; the numbers Word shows           |
+| `isQuantity()`                                                       | `logic/quantity.ts`                                   | Is this number a measurement (unit, decimals) rather than a sign                                |
 | `importPatentDoc()` / `exportPatentDoc()`                            | `logic/importDoc.ts`                                  | The seam App calls (lazy)                                                                       |
 | `bestSpot()` / `distribute()` / `connectParked()`                    | `logic/figures/autoPlace.ts`                          | Where a clicked sign's number stands; parking many at once; connecting a parked one             |
 | `checkFigures()` / `sheetQueue()` / `signsByFigure()`                | `logic/figures/check.ts`, `figureRefs.ts`             | Missing/unknown signs; what a sheet still needs; which figure a sign is described with          |
@@ -248,50 +266,88 @@ src/
   rejected with a message. The drop overlay is `pointer-events:none` so the editor's
   `elementFromPoint` hover hit-testing keeps working
 - **Sections come from dedicated heading lines only.** A paragraph qualifies when its
-  ENTIRE text is a heading (after stripping a leading `III.`/`B)` label and a trailing
+  ENTIRE text is a heading (after stripping a leading `III.`/`B)`/`5.1` label and a trailing
   colon). Description = after a `detailedDesc` heading up to the claims/sign list; Claims =
   after a `claims` heading up to the sign list/abstract. The abstract, figure listing and
   Bezugszeichenliste are excluded by construction; the sign list is returned as `signList`
   and fills the reference-list check
 - The heading dictionary in `headings.ts` is data (add French = add an `fr` key). Exact
-  whole-line matches cannot collide; the longest-first prefix fallback applies only to
-  short lines
+  whole-line matches cannot collide; the ordered `PATTERNS` take the long tail, up to 140
+  characters, and refuse a line that reads as a sentence (a finite verb, a final `.`, `;` or `,`)
+- **Some words make a heading only in the right place** (`depends`), and `locate` decides: an
+  announcement of the claims needs a claim after it and must not be one; a bare "Description"
+  counts only after the list of figures; "Description of the Drawings" over lines without signs
+  is that list when another description follows; a table of contents (its styles, page numbers,
+  or headings with nothing under them) is passed over; a "Summary" too long for an abstract ends
+  nothing. Measured on 237 US patents: the claims found in 188 (181 before) and the description
+  in 210 (186), all 188 opening with claim 1. **The German patterns are not measured**: they need
+  real drafts
+- **Without a description heading** the description is everything before the claims **except the
+  reference list**: read as text, its rows gave every sign the term of the row above
 - **Language comes from the matched headings** (claims heading wins); stopword scoring runs
   only when no heading matched
-- **Word auto-numbered claims are reconstructed**: `docSplit.ts` synthesizes `N. ` for
-  `<w:numPr>` paragraphs (single-level decimal; deeper levels are flagged as
-  `unusualNumbering`, not guessed) and records the prefix so export strips it again.
-  Without this, claim segmentation, numbering, dependencies and antecedent basis all go
-  silently dead
+- **Word auto-numbered claims get the number Word shows** (`docx/numbering.ts`): lists sharing
+  a definition count together, overrides restart them, a style can number a paragraph on its
+  own, list 0 takes it out again, empty items count, bullets do not. `docSplit.ts` puts `N. `
+  in front and records the prefix so export strips it again. Without this, claim segmentation,
+  numbering, dependencies and antecedent basis all go silently dead
+- **A list inside a claim is no list of claims.** Each claim is one sentence, so a list whose
+  first item comes before the sentence has ended (and does not carry on its number) holds
+  steps: no number in the buffer. `claimLists` records the decision, and `verify.ts` hands it to the second
+  reading, as an edit may end that sentence. Claims labelled "1.2." or "IV." are flagged as
+  `unusualNumbering`
 - Headers/footers/comments/footnotes are separate ZIP parts (excluded for free); text boxes
-  are skipped explicitly; tracked insertions kept, deletions dropped
+  are skipped explicitly; tracked insertions kept; deletions, the place moved text came from
+  and earlier formatting (`pPrChange`/`rPrChange`) skipped. The parts are found by their
+  relationships, not by name
 - **The reader and the writer are mirrors**: `<w:br/>`, `<w:tab/>`, `<w:noBreakHyphen/>`,
   `<w:softHyphen/>` ↔ `\n`, `\t`, U+2011, U+00AD. Add an element to one side and the other
   needs it too (dropping the hyphens once glued `cross‑section` together and deleted the
   hyphen on export)
-- **Export writes back into the original file**: only changed paragraphs are rewritten
-  (line diff); everything else and every other ZIP part stays byte-identical. A rewritten
-  paragraph collapses to one run with the first run's `<w:rPr>` (formatting lost in edited
-  paragraphs only — the button's tooltip says so). With no imported source a fresh minimal
-  `.docx` is generated
+- **Export writes back into the original file, character by character**: the reader records
+  which markup holds which piece of the text (`TextPiece`), and `editParagraph` replaces only
+  what changed, in the run it stands in. **Never rebuild a paragraph from its text**: that cost
+  italics, pictures, equations, `w:sym`, footnotes, fields and bookmarks, silently. New text
+  takes the formatting of most of what it replaces, or of what it follows; the second half of a
+  split paragraph keeps its runs. With no imported source a fresh minimal `.docx` is generated
+- **Deleting text never deletes what the buffer did not show** (`mustStay`): a paragraph with a
+  picture, an equation, a section break or half a field stays, emptied and without a number.
+  Footnotes and comments go with a deleted paragraph, and the banner says how many
 - **Claim alignment** (each was a real defect): an inserted line becomes its own `<w:p>`,
   never a `<w:br/>`; `alignLines` never pairs a blank line with a real one; a new
   paragraph is cloned from the nearest paragraph WITH text (`templateNear`) and appends
-  land after the last visible paragraph; on an auto-numbered list ANY leading claim number
-  is stripped (an insertion renumbers the ones below). Clones drop `w14:paraId`/`textId`
-  and, when blank, `<w:numPr>`
+  land after the last visible paragraph, lines above the first one before it (`head`); on
+  an auto-numbered list ANY leading claim number is stripped (an insertion renumbers the
+  ones below). Clones drop `w14:paraId`/`textId`, a section break, the marks of a tracked
+  change and, when blank, their number. An edited line is known by its words (`similarPairs`),
+  so what a paragraph holds stays with its text when lines above come or go
+- **What the user left alone is not looked at again**: a paragraph whose text is unchanged is
+  skipped before any numbering rule sees it. Conforming all of them gave every claim the first
+  one's properties and cost it its formatting
+- **The paragraph that closes a table cell is emptied, never removed** (`endsCell`): a cell
+  without a paragraph is a corrupt file
 - **Numbering style is preserved**: list in → list out, typed in → typed out, nothing
-  imported → typed. `conformClaim` makes every claim line match how the section numbers
-  claims; only lines opening with a claim number are conformed (a `What is claimed is:`
-  lead-in stays out of the list). Opt-in per buffer (`planEdits(…, {claims: true})`) —
-  a description line starting `1.` is prose. `ilvl > 0` is left alone
-- **The reference list is written back only when unambiguous.** `refListWritable` refuses
-  `noSection`, `ambiguous` (the list's paragraphs are also in the description buffer) and
+  imported → typed, and the FIRST claim decides which (a list further down may be the steps
+  inside a typed claim). `conformClaim` makes a paragraph show what its line shows: a claim
+  joins the list, and a line without a number leaves it — the second half of a split claim
+  would otherwise be counted as a claim and shift all below. Opt-in per buffer
+  (`planEdits(…, {claims: true})`) — a description line starting `1.` is prose. A list that
+  comes from the style takes `numId` 0 to leave (`unlisted`): removing `<w:numPr>` does nothing
+- **What is added at the end of a section stays inside it**: in front of the page or section
+  break its last paragraph ends with (`endBreaks`: the new last paragraph takes the break over),
+  and beside a table, not in its last cell (`ParaSrc.before`/`after`), unless the line was split
+  off that cell's text. A page break outlives the paragraph it stood in
+- **`.docm` comes back as `.docm`** (`wordExt`): macros and content types stay in the file, and
+  Word refuses one whose name does not fit them
+- **The reference list is not always written back.** `refListWritable` refuses
+  `noSection` and
   `table` (cells are separate paragraphs; diffing would move values between cells). The
-  other buffers still export and the banner names the reason
+  other buffers still export and the banner names the reason — only if the list was edited
 - Overwriting non-empty buffers asks first; a dismissible banner reports what was detected
-  with a one-step **Undo**. Banner messages are i18n KEYS resolved at render time (the
-  import may have just changed the language)
+  with a one-step **Undo**, which also brings back the file the restored text came from.
+  Banner messages are i18n KEYS resolved at render time (the import may have just changed
+  the language); a clean export takes an earlier message down
+- An import deliberately keeps dismissals, term overrides and a list the new file has none for
 - `imported` (bytes + provenance) is deliberately not persisted; a refresh keeps the text
   but drops round-trip export
 
@@ -307,20 +363,28 @@ src/
    applying the insertion first mangled the XML. Replacement goes first; anything still
    overlapping throws `DocxError('spliceOverlap')`. The comparator is a subtraction, not
    `? -1 : 1`
-3. **The written file is read back and compared** (`docx/verify.ts`), tolerating exactly
-   two deliberate differences: trimmed blank edges, and claim numbers when the claims are a
-   Word list. The file is still delivered on failure, with a banner naming the first
-   differing line
+3. **The written file is read back and compared** (`docx/verify.ts`), all three buffers of it,
+   tolerating blank lines the buffer need not show (trimmed edges, an emptied table cell) and,
+   when the claims are a Word list, WHICH number a claim has. THAT a line is a claim must
+   agree: dropping the numbers altogether hid a feature line that had become a claim. A number
+   Word will show differently is reported apart (`renumbered`), as claims cite each other by
+   number. Paragraphs nobody edited and everything outside the sections must come back byte
+   for byte, except for a break that moved behind an added line, and no picture, equation or
+   section break may be missing (`error: 'touched'`). The sections are found by following the
+   splices (`offsetAfter`), not by looking for headings again: a line typed into a buffer may read
+   as one. The file is still delivered on failure, with a banner naming the first differing line
 
 Plus `docx/xmlText.ts`, the only producer of `<w:t>` content: pasted PDF text carries form
 feeds, C0 controls and unpaired surrogates that XML 1.0 cannot hold; they are dropped (and
 CR, which a parser would turn into a line break). Re-importing does not prove
 well-formedness — use `xmlFault` in tests.
 
-Known `.docx` limitations (visible, not silent): formatting lost in edited paragraphs; a
-buffer with no section in the source cannot be written back; `.docm` exports under `.docx`
-with macro content types; `<w:sym>` and field results are not read; a section break in a
-deleted paragraph goes with it; table paragraphs import as flat lines.
+Known `.docx` limitations: text changed inside a field result goes back when Word updates the
+field; new text has no sub- or superscripts; a buffer with no section in the source cannot be
+written back; `<w:sym>` is not read; table paragraphs import as flat lines; in a very long block
+where every line was edited, lines more than some hundred places from where they were expected are
+paired by position (their text is right, their formatting may be a neighbour's). Checked with
+LibreOffice, never with Word itself.
 
 ### Reference-list check (reconciliation)
 
@@ -642,6 +706,10 @@ is reported.
   distinct) and `ROMAN_RE` (UPPERCASE Roman step 1–3999 plus `I.1` substeps; `mm`/`cm` and
   `In`/`Die` never match). `isSignToken` branches on the first character (it is the hottest
   predicate — three passes per extraction)
+- **Quantities are no signs** (`isQuantity`): a number with a unit ("2.5 mm", "5 %", "20 bis
+  30 mm"), and the digits after a decimal point. "in", "min", "second" and "A" are missing from
+  the units because they are words. Without a unit "10.1" stays sign 10 (some drafts number that
+  way) and "10,12" a list
 - **Bracketed paragraph numbers** (`[0012]`, `[18, 20]`) are never signs and do not satisfy a
   bare term. **Cross-reference words** (`figure`, `claim`, `Figur`, `Anspruch`, …) are in
   `EXCL`, as are the range connectors `to`/`bis`
@@ -770,9 +838,9 @@ file and one for the document.
 
 ## Payload
 
-`npm run budget` (CI, after the build) measures gzipped transfer: **critical path 43.3 KB /
-50 KB** (index.html with inline CSS 5.9, entry chunk 29.8, vendor 7.4), **precached shell
-107.6 KB / 110 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
+`npm run budget` (CI, after the build) measures gzipped transfer: **critical path 44.2 KB /
+50 KB** (index.html with inline CSS 5.9, entry chunk 30.7, vendor 7.4), **precached shell
+115.6 KB / 120 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
 102 + its worker 394, pdf-lib 172). Ceilings, not targets.
 
 The PDF libraries are precached too (offline import and export must work) but in the
@@ -830,7 +898,7 @@ Native ES modules: run through the dev/preview server, not from disk.
 
 ## Testing
 
-`npm test` runs **1104 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
+`npm test` runs **1300 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
 runs under `jsdom` (`environmentMatchGlobs` in `vite.config.ts`; `src/test/setup.ts` adds
 jest-dom and `matchMedia`/`clipboard` stubs). `build/` is included, so the plugins are
 tested too.
@@ -869,8 +937,12 @@ Coverage by area (what each file pins that is easy to break):
 | `errorSpans.test.ts`                                                                                                                                                 | severity, `signTerm` spans, dismissed signs kept for the backdrop but dropped by the navigator, `term`/`errorGroup`, cumulative back-references, and that every emitted highlight class exists in `styles.css`                                                                                                                                                                                                                                                                                                                                                        |
 | `buildHtml.test.ts`                                                                                                                                                  | marks, `h-dis`, focus, escaping, non-overlap, **strip-marks ≡ escapeMarkup(text) + sentinel**, `findAtPos`, find matches over every category                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `scrollSync.test.ts`                                                                                                                                                 | `backdropScroll`, `centerOffset`, and that `overscroll-behavior: none` is still in the stylesheet                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `headings.test.ts`, `docSplit.test.ts`, `detectLang.test.ts`, `importDoc.test.ts`                                                                                    | heading normalisation and negatives, EN/DE slicing, exclusions, auto-number synthesis, `signList`, **disjoint ranges**, the `Ausführungsbeispiel 2` subheading, language from headings, round-trip vs fresh export                                                                                                                                                                                                                                                                                                                                                    |
-| `docx/read.test.ts`, `write.test.ts`, `lineDiff.test.ts`, `claimNumbering.test.ts`, `xmlText.test.ts`, `verify.test.ts`, `integrity.test.ts`                         | the reader/writer mirror, byte-identical untouched parts, claim alignment and numbering style, LCS bail-out, forbidden characters, verification in both directions, **the insertion/replacement collision**, `orderSplices` refusals                                                                                                                                                                                                                                                                                                                                  |
+| `headings.test.ts`, `docSplit.test.ts`, `detectLang.test.ts`, `importDoc.test.ts`                                                                                    | heading normalisation, the long tail and its negatives, headings that depend on their place (contents pages, lists of figures, announced claims), EN/DE slicing, exclusions, auto-number synthesis, `signList`, **disjoint ranges**, the `Ausführungsbeispiel 2` subheading, language from headings, round-trip vs fresh export                                                                                                                                                                                                                                       |
+| `docx/read.test.ts`, `write.test.ts`, `lineDiff.test.ts`, `claimNumbering.test.ts`, `xmlText.test.ts`, `verify.test.ts`, `integrity.test.ts`                         | the reader/writer mirror, byte-identical untouched parts, claim alignment and numbering style, LCS bail-out, forbidden characters, verification in both directions, **the insertion/replacement collision**, `orderSplices` refusals, claims that come out as the buffer has them, page breaks at a section's edge, table cells                                                                                                                                                                                                                                       |
+| `docx/pairs.test.ts`                                                                                                                                                 | `bestChain` against every possible chain; equal items paired in order beyond the size of a table                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `docx/roundTrip.test.ts`                                                                                                                                             | random edits to random documents (seeded; prose, claims numbered by hand, by a list, by their style, with steps): the text comes back, the markup is sound, no page or section break is lost, what nobody edited is identical to the byte, what the buffer does not show stays in its paragraph, and `verify.ts` agrees without a false alarm                                                                                                                                                                                                                         |
+| `docx/paraXml.test.ts`, `textDiff.test.ts`, `numbering.test.ts`                                                                                                      | edits that leave every run, picture, footnote, field and page break where they are; which formatting new text takes; the word diff; Word's numbers (compared with LibreOffice, two marked exceptions)                                                                                                                                                                                                                                                                                                                                                                 |
+| `quantity.test.ts`                                                                                                                                                   | what is a measurement and — the half that matters — which signs must stay signs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `palette.test.ts`                                                                                                                                                    | AA contrast of every token on every surface in both themes, ramp ordering, the stylesheet scans                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `beeFlight.test.ts`, `i18n.test.ts`, `swPrecache.test.ts`, `swInstall.test.ts`, `inlineCss.test.ts`, `budget.test.ts`                                                | the flight model, EN/DE key parity, the precache list and build id, the shipped install handler, stylesheet inlining + HTML comment stripping, the budget arithmetic                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, reading a sheet with stand-in networks (turned, prose, votes), flowcharts, captions by hand and what must not be one, counted and read numbers across undo, the swing of a leader, the font cut down to size (composed glyphs, refused embedding), and the exported PDF read back: rotated and cropped pages, which font it carries, protected files                                                                     |

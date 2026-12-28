@@ -151,7 +151,23 @@ describe('exportPatentDoc — the reference list', () => {
     expect(again.claims).toBe(imported.split.claims);
   });
 
-  it('refuses when the list cannot be told apart from the description', () => {
+  it('has nothing to report about a missing or tabular list nobody edited', () => {
+    // Every export of such a file used to warn that the list "was not written back".
+    const noList = [H('DETAILED DESCRIPTION'), para('The device 10.')].join('');
+    const cell = (t: string) => `<w:tc>${para(t)}</w:tc>`;
+    const table = `${noList}${H('REFERENCE SIGNS')}<w:tbl><w:tr>${cell('10')}${cell('device')}</w:tr></w:tbl>`;
+    expect(roundTrip(noList, '').out.refList).toBe('unchanged');
+    expect(roundTrip(table, '10\ndevice').out.refList).toBe('unchanged');
+  });
+
+  it('puts an entry added at the top of the list at the top', () => {
+    const { out, again } = roundTrip(plain, `9 frame\n${EDITED}`);
+    expect(again.signList).toBe(`9 frame\n${EDITED}`);
+    expect(out.verified).toBe(true);
+  });
+
+  it('writes a list back that stands before the claims, with no description heading', () => {
+    // Such a description is everything in front of the claims, but for the list.
     const body = [
       para('The device 10 comprises a housing 12.'),
       H('LIST OF REFERENCE SIGNS'),
@@ -159,10 +175,10 @@ describe('exportPatentDoc — the reference list', () => {
       H('CLAIMS'),
       para('1. A device (10).'),
     ].join('');
-    const { out, again } = roundTrip(body);
-    expect(out.refList).toBe('ambiguous');
-    // The original list survives untouched rather than being half-rewritten.
-    expect(again.signList).toBe('10 device');
+    const { imported, out, again } = roundTrip(body);
+    expect(imported.split.description).toBe('The device 10 comprises a housing 12.');
+    expect(out).toMatchObject({ refList: 'written', verified: true });
+    expect(again.signList).toBe(EDITED);
   });
 
   it('refuses a table-based list, leaving the table intact', () => {

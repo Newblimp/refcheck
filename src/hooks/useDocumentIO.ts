@@ -1,10 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
-import { fileKind } from '../logic/fileKind.ts';
+import { fileKind, wordExt } from '../logic/fileKind.ts';
 import { download } from './download.ts';
 import { useFileDrop } from './useFileDrop.ts';
 import type { ExportResult, ImportResult, RefListStatus } from '../logic/importDoc.ts';
 import type { Lang } from '../logic/constants.ts';
-import type { ExportDiffSummary, Strings } from '../i18n.ts';
+import type { ExportDiffSummary, RenumberedClaim, Strings } from '../i18n.ts';
 
 // ── useDocumentIO ────────────────────────────────────────────────────────────
 // The whole .docx round trip: picking or dropping a file, reading it into the
@@ -29,8 +29,12 @@ const loadDocIO = () => import('../logic/importDoc.ts');
 // Why an edited reference list was left out of the export, per refListWritable.
 const REF_SKIPPED: Partial<Record<RefListStatus, keyof Strings>> = {
   noSection: 'expRefNoSection',
-  ambiguous: 'expRefAmbiguous',
   table: 'expRefTable',
+};
+
+const MIME = {
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.docm': 'application/vnd.ms-word.document.macroEnabled.12',
 };
 
 /** The three buffers this hook reads and writes. */
@@ -44,7 +48,7 @@ export interface IOBuffers {
 export interface BannerWarning {
   key: keyof Strings;
   /** Argument for the i18n formatter, when it takes one. */
-  arg?: number | ExportDiffSummary;
+  arg?: number | ExportDiffSummary | RenumberedClaim;
 }
 
 /**
@@ -59,6 +63,7 @@ export interface IOReport {
   kind: 'ok' | 'warn' | 'error';
   /** i18n key naming what happened; absent for a plain import summary. */
   messageKey?: keyof Strings;
+  messageArg?: BannerWarning['arg'];
   descChars?: number;
   claimsChars?: number;
   lang?: Lang;
@@ -83,7 +88,8 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
   // but drops round-trip export.
   const [imported, setImported] = useState<ImportResult | null>(null);
   const [report, setReport] = useState<IOReport | null>(null);
-  const undoRef = useRef<(IOBuffers & { lang: Lang }) | null>(null);
+  /** What the import replaced: the text, and the file that text came from. */
+  const undoRef = useRef<(IOBuffers & { lang: Lang; imported: ImportResult | null }) | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   // Live mirrors, so every callback below can be a stable identity rather than
@@ -98,6 +104,8 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
   applyRef.current = apply;
   const figuresRef = useRef(onFigures);
   figuresRef.current = onFigures;
+  const importedRef = useRef(imported);
+  importedRef.current = imported;
 
   const handleFile = useCallback(async (file: File) => {
     const kind = fileKind(file?.name);
@@ -125,7 +133,7 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
     )
       return;
 
-    undoRef.current = { ...cur, lang: langRef.current };
+    undoRef.current = { ...cur, lang: langRef.current, imported: importedRef.current };
     const { split, lang: detectedLang } = result;
     result.fileName = file.name;
     applyRef.current({
@@ -143,9 +151,9 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
     const d = split.detected;
     if (!d.description) warnings.push({ key: 'impNoDesc' });
     if (!d.claims) warnings.push({ key: 'impNoClaims' });
-    if (d.synthesizedClaimNumbers)
-      warnings.push({ key: 'impRenumbered', arg: d.synthesizedClaimNumbers });
-    if (d.unusualNumbering) warnings.push({ key: 'impUnusualNum' });
+    if (split.synthesizedClaimNumbers)
+      warnings.push({ key: 'impRenumbered', arg: split.synthesizedClaimNumbers });
+    if (split.unusualNumbering) warnings.push({ key: 'impUnusualNum' });
     setReport({
       kind: warnings.length ? 'warn' : 'ok',
       descChars: split.description.length,
@@ -183,7 +191,7 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
 
   const openPicker = useCallback(() => fileRef.current?.click(), []);
 
-  /** Forget the imported document — part of Reset all, and the tail of an undo. */
+  /** Forget the imported document — part of Reset all. */
   const clear = useCallback(() => {
     setImported(null);
     setReport(null);
@@ -191,49 +199,53 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
   }, []);
 
   const undoImport = useCallback(() => {
-    if (undoRef.current) applyRef.current(undoRef.current);
+    const was = undoRef.current;
     clear();
+    if (!was) return;
+    applyRef.current(was);
+    // The text came from this file, so it is what an export has to write into.
+    setImported(was.imported);
   }, [clear]);
 
   const doExport = useCallback(async () => {
-    const { exportPatentDoc } = await loadDocIO();
     const cur = bufRef.current;
     const l = langRef.current;
     let result: ExportResult;
     try {
+      const { exportPatentDoc } = await loadDocIO();
       result = exportPatentDoc(imported, cur, {
         claimsHeading: l === 'de' ? 'Patentansprüche' : 'Claims',
         refListHeading: l === 'de' ? 'Bezugszeichenliste' : 'Reference signs',
       });
     } catch {
-      // The writer refuses to emit a document it knows is broken. Say so —
-      // silently downloading nothing is the one outcome a drafter cannot act on.
+      // The writer refuses to emit a document it knows is broken, or its chunk
+      // could not be loaded. Say so — silently downloading nothing is the one
+      // outcome a drafter cannot act on.
       setReport({ kind: 'error', messageKey: 'expErrFailed' });
       return;
     }
-    const { bytes, verified, diffs = [], refList } = result;
-    // The file was written, but reading it back did not reproduce the buffers.
-    // It is still handed over — the drafter needs a way to get their work out —
-    // with a warning naming the first place the two disagree. That outranks a
-    // skipped reference list: one says the file may be wrong, the other says a
-    // part of it was deliberately not touched.
-    if (!verified) {
-      const d = diffs[0];
-      setReport({
-        kind: 'warn',
-        messageKey: 'expErrUnverified',
-        warnings: d ? [{ key: 'expDiffAt', arg: d }] : [],
-      });
-    } else {
-      const skipped = REF_SKIPPED[refList];
-      if (skipped) setReport({ kind: 'warn', messageKey: skipped });
-    }
+    const { bytes, verified, diffs, verifyError, renumbered, notesLost, refList } = result;
+    const notes: BannerWarning[] = [];
+    if (diffs[0]) notes.push({ key: 'expDiffAt', arg: diffs[0] });
+    if (verifyError === 'touched') notes.push({ key: 'expTouched' });
+    if (renumbered) notes.push({ key: 'expRenumbered', arg: renumbered });
+    if (notesLost) notes.push({ key: 'expNotesLost', arg: notesLost });
+    const skipped = REF_SKIPPED[refList];
+    if (skipped) notes.push({ key: skipped });
+    // Reading the file back did not reproduce the buffers. It is still handed
+    // over — the drafter needs a way to get their work out — but that outranks
+    // the notes: one says the file may be wrong, the others that it is right in
+    // a way worth knowing about.
+    const [first, ...rest] = notes;
+    if (!verified) setReport({ kind: 'warn', messageKey: 'expErrUnverified', warnings: notes });
+    else if (first)
+      setReport({ kind: 'warn', messageKey: first.key, messageArg: first.arg, warnings: rest });
+    // Nothing to say, so an earlier message must not go on claiming otherwise.
+    // The summary of an import has no message and stays.
+    else setReport((r) => (r?.messageKey ? null : r));
     const base = imported?.fileName ? imported.fileName.replace(/\.docm?x?$/i, '') : 'refcheck';
-    download(
-      bytes,
-      `${base}-checked.docx`,
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    );
+    const ext = wordExt(imported?.fileName);
+    download(bytes, `${base}-checked${ext}`, MIME[ext]);
   }, [imported]);
 
   return {

@@ -3,6 +3,7 @@ import {
   disKey,
   likelySign,
   isClaimNumber,
+  stripClaimNumber,
   isArt,
   isOrd,
   EN_ORD,
@@ -68,6 +69,17 @@ describe('isClaimNumber', () => {
   it('does NOT match a line-leading number with no terminator', () => {
     const text = '10 housings were tested';
     expect(isClaimNumber(text, tokFor(text, '10'))).toBe(false);
+  });
+
+  it('does NOT match a decimal that happens to start a line', () => {
+    const text = '1. A sheet of a thickness\n2.5 mm or more.';
+    expect(isClaimNumber(text, tokFor(text, '2'))).toBe(false);
+    expect(stripClaimNumber('2.5 mm or more.')).toBe('2.5 mm or more.');
+  });
+
+  it('strips the number but not the breaks in front of it, nor one after it', () => {
+    expect(stripClaimNumber('\n2. A device')).toBe('\nA device');
+    expect(stripClaimNumber('2.\nA device')).toBe('\nA device');
   });
 
   it('does NOT treat a line-leading Roman step ("I.") as a claim number', () => {

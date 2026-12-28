@@ -215,13 +215,19 @@ export const disKey = {
 // whether an exported line is a claim at all. They must agree exactly — a line
 // docSplit considers already-numbered but the writer does not comes back from
 // Word with two numbers in front of it.
-export const CLAIM_NUM_PREFIX_RE = /^\s*\d{1,4}\s*[.)]\s*/;
+//
+// Not when a digit follows: "2.5 mm or more" on a line of its own is a quantity.
+// Read as claim 2, it was exported as "5 mm or more". And only blanks are eaten
+// after the number, never a line break, which belongs to the claim's text.
+export const CLAIM_NUM_PREFIX_RE = /^\s*\d{1,4}\s*[.)](?!\d)[^\S\n]*/;
 
 /** Does this line open with a claim number? */
 export const startsWithClaimNumber = (line: string) => CLAIM_NUM_PREFIX_RE.test(String(line));
 
-/** The line without its leading claim number (unchanged if it has none). */
-export const stripClaimNumber = (line: string) => String(line).replace(CLAIM_NUM_PREFIX_RE, '');
+/** The line without its leading claim number (unchanged if it has none). Breaks in
+ *  front of the number — a claim that opens on a new page — are kept. */
+export const stripClaimNumber = (line: string) =>
+  String(line).replace(CLAIM_NUM_PREFIX_RE, (m) => m.slice(0, m.lastIndexOf('\n') + 1));
 
 // A numeric token that starts a line and is followed by '.' or ')' → claim number.
 // Claim numbers are Arabic; a line-leading Roman step (e.g. "I.") is not one.
@@ -229,6 +235,7 @@ export function isClaimNumber(text: string, tok: Token): boolean {
   if (!/^\d/.test(tok.word)) return false;
   const after = text[tok.end];
   if (after !== '.' && after !== ')') return false;
+  if (/\d/.test(text[tok.end + 1] ?? '')) return false; // "2.5 mm", see above
   let k = tok.start - 1;
   while (k >= 0 && (text[k] === ' ' || text[k] === '\t')) k--;
   return k < 0 || text[k] === '\n' || text[k] === '\r';

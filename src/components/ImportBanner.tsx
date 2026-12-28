@@ -1,5 +1,5 @@
-import type { IOReport } from '../hooks/useDocumentIO.ts';
-import type { ExportDiffSummary, Strings } from '../i18n.ts';
+import type { BannerWarning, IOReport } from '../hooks/useDocumentIO.ts';
+import type { Strings } from '../i18n.ts';
 
 // Result line shown after an import or an export — and, with a bare messageKey,
 // any other one-line report App has to make (a full localStorage).
@@ -18,7 +18,7 @@ export interface ImportBannerProps {
 
 export function ImportBanner({ report, t, onUndo, onDismiss }: ImportBannerProps) {
   if (!report) return null;
-  const { kind, descChars, claimsChars, lang, warnings = [], messageKey } = report;
+  const { kind, descChars, claimsChars, lang, warnings = [], messageKey, messageArg } = report;
 
   // Messages are stored as keys and resolved here, so they always render in the
   // language that is active now — including the one the import itself just set.
@@ -27,8 +27,8 @@ export function ImportBanner({ report, t, onUndo, onDismiss }: ImportBannerProps
   // every formatter in the table, and this banner's contract is that a key it
   // stores is either a plain string or a formatter of one argument. Nothing
   // short of a cast can say "this particular key's formatter takes this arg".
-  const str = (key: keyof Strings, arg?: number | ExportDiffSummary): string => {
-    const v = t[key] as string | ((a?: number | ExportDiffSummary) => string);
+  const str = (key: keyof Strings, arg?: BannerWarning['arg']): string => {
+    const v = t[key] as string | ((a?: BannerWarning['arg']) => string);
     return typeof v === 'function' ? v(arg) : v;
   };
 
@@ -40,7 +40,7 @@ export function ImportBanner({ report, t, onUndo, onDismiss }: ImportBannerProps
             the successful-import summary, which is the only thing that has
             character counts to show. */}
         {messageKey ? (
-          <strong>{str(messageKey)}</strong>
+          <strong>{str(messageKey, messageArg)}</strong>
         ) : (
           <>
             <strong>{t.impDone}</strong>

@@ -10,12 +10,21 @@
 // check the markup as well as the round trip.
 
 import { describe, it, expect } from 'vitest';
-import { unzipSync } from 'fflate';
+import { strToU8, unzipSync } from 'fflate';
 import { writeDocx, documentXmlOf, planEdits, orderSplices } from './write.ts';
 import { readDocx, DocxError } from './read.ts';
 import { splitPatentDoc } from '../docSplit.ts';
 import { exportPatentDoc, importPatentDoc } from '../importDoc.ts';
-import { para, makeDocx, xmlFault, EN_BODY, DE_BODY } from './fixture.ts';
+import {
+  DE_BODY,
+  EN_BODY,
+  level,
+  list,
+  makeDocx,
+  numberingXml,
+  para,
+  xmlFault,
+} from './fixture.ts';
 
 const load = (body: string) => {
   const doc = readDocx(makeDocx(body));
@@ -329,4 +338,272 @@ describe('exportPatentDoc verification', () => {
     const res = exportPatentDoc(null, { description: 'The device 10.', claims: '' }, {});
     expect(res).toMatchObject({ mode: 'fresh', verified: true, diffs: [] });
   });
+});
+
+// Each of these came out of the export as a different claim set, or without the
+// formatting of a paragraph nobody touched — and passed verification.
+describe('claims come out as the buffer has them', () => {
+  const list = (id = 1) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr>`;
+  const p = (text: string, pPr = '', rPr = '') =>
+    `<w:p>${pPr && `<w:pPr>${pPr}</w:pPr>`}<w:r>${rPr && `<w:rPr>${rPr}</w:rPr>`}<w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  const section = (...claims: string[]) =>
+    DESC(para('The device 10.')) + para('CLAIMS', { style: 'Heading1' }) + claims.join('');
+
+  /** Edit the claims of a document, export it, and hand back what the file holds. */
+  const edit = (body: string, change: (claims: string) => string) => {
+    const imported = importPatentDoc(makeDocx(body));
+    const { description, claims } = imported.split;
+    const out = exportPatentDoc(imported, { description, claims: change(claims) });
+    return { out, xml: documentXmlOf(out.bytes), again: importPatentDoc(out.bytes).split.claims };
+  };
+
+  it('does not read "2.5 mm" as claim 2 and export "5 mm"', () => {
+    const { xml, again } = edit(
+      section(
+        p('A sheet (10) of a thickness of', list()),
+        p('2.5 mm or more.'),
+        p('B (10).', list())
+      ),
+      (c) => c.replace('A sheet', 'A plate')
+    );
+    expect(xml).toContain('2.5 mm or more.');
+    expect(again).toBe('1. A plate (10) of a thickness of\n2.5 mm or more.\n2. B (10).');
+  });
+
+  it('does not make a claim of the second half of one', () => {
+    const { out, again } = edit(
+      section(
+        p('A device (10) comprising a housing (12).', list()),
+        p('A device (10) of claim 1.', list())
+      ),
+      (c) => c.replace('comprising a', 'comprising\na')
+    );
+    expect(again).toBe(
+      '1. A device (10) comprising\na housing (12).\n2. A device (10) of claim 1.'
+    );
+    expect(out.verified).toBe(true);
+  });
+
+  it('keeps typed claims typed when one of them holds a list', () => {
+    const claims = [p('1. A device (10) having:'), p('a housing (12);', list(7)), p('2. B (10).')];
+    const { xml } = edit(section(...claims), (c) => c.replace('A device', 'An apparatus'));
+    expect(xml).toContain(p('1. An apparatus (10) having:'));
+    expect(xml).toContain(claims[1]);
+    expect(xml).toContain(claims[2]);
+  });
+
+  it('leaves the claims nobody edited alone, whatever the first one looks like', () => {
+    const second = p('B (10) of claim 1.', `${list()}<w:jc w:val="both"/>`, '<w:i/>');
+    const { xml } = edit(section(p('A (10).', list()), second), (c) =>
+      c.replace('A (10)', 'A (11)')
+    );
+    expect(xml).toContain(second);
+  });
+
+  it('keeps every claim in its own paragraph when one is inserted and the rest renumbered', () => {
+    const [one, two, three] = ['One', 'Two', 'Three'].map((t, i) =>
+      p(`${t} (10).`, `${list()}<w:ind w:left="${i}"/>`, '<w:i/>')
+    );
+    const { xml, again } = edit(
+      section(one, two, three),
+      () => '1. One (10).\n2. New (10).\n3. Two (10).\n4. Three (10).'
+    );
+    for (const old of [one, two, three]) expect(xml).toContain(old);
+    expect(again).toBe('1. One (10).\n2. New (10).\n3. Two (10).\n4. Three (10).');
+  });
+
+  it('puts a new first claim first', () => {
+    const { xml, again, out } = edit(
+      section(p('1. A (10).'), p('2. B (10).')),
+      (c) => `0. N (9).\n${c}`
+    );
+    expect(again).toBe('0. N (9).\n1. A (10).\n2. B (10).');
+    expect(xmlFault(xml)).toBe('');
+    expect(out.verified).toBe(true);
+  });
+});
+
+describe('what the buffer does not show', () => {
+  const BREAK = '<w:r><w:br w:type="page"/></w:r>';
+  const body =
+    DESC(para('The device 10.'), para('The cover 12.')) +
+    para('CLAIMS', { style: 'Heading1' }) +
+    `<w:p><w:r><w:t>1. A device (10).</w:t></w:r>${BREAK}</w:p>` +
+    para('ABSTRACT', { style: 'Heading1' });
+
+  it('leaves a page break after the last claim where it is', () => {
+    const imported = importPatentDoc(makeDocx(body));
+    const { description, claims } = imported.split;
+    const same = exportPatentDoc(imported, { description, claims });
+    expect(documentXmlOf(same.bytes)).toBe(imported.doc.documentXml);
+    const other = exportPatentDoc(imported, {
+      description: description.replace('10', '11'),
+      claims,
+    });
+    expect(documentXmlOf(other.bytes)).toContain(`1. A device (10).</w:t></w:r>${BREAK}</w:p>`);
+  });
+
+  it('empties a table cell instead of removing the paragraph it cannot do without', () => {
+    const cell = (...t: string[]) => `<w:tc>${t.map((x) => para(x)).join('')}</w:tc>`;
+    const table = `<w:tbl><w:tr>${cell('Part', 'No.')}${cell('Steel')}</w:tr></w:tbl>`;
+    const imported = importPatentDoc(makeDocx(DESC(para('The device 10.'), table, para('End.'))));
+    const out = exportPatentDoc(imported, {
+      description: 'The device 10.\nNo.\nEnd.', // 'Part' and 'Steel' deleted
+      claims: '',
+    });
+    const cells = documentXmlOf(out.bytes).match(/<w:tc>.*?<\/w:tc>/g) ?? [];
+    expect(cells.map((c) => c.split('</w:p>').length - 1)).toEqual([1, 1]);
+    expect(cells[1]).not.toContain('Steel');
+    // The empty cell reads as a blank line the buffer does not have.
+    expect(out).toMatchObject({ verified: true, diffs: [] });
+  });
+});
+
+describe('the numbers Word gives', () => {
+  const DOC = DESC(para('The device 10.')) + para('CLAIMS', { style: 'Heading1' });
+  const item = (text: string, numId = 1) => para(text, { num: true, numId });
+  const edit = (
+    claims: string[],
+    change: (claims: string) => string,
+    parts: Record<string, string> = {}
+  ) => {
+    const extra = Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, strToU8(v)]));
+    const imported = importPatentDoc(makeDocx(DOC + claims.join(''), extra));
+    const { description, claims: text } = imported.split;
+    const out = exportPatentDoc(imported, { description, claims: change(text) });
+    const again = importPatentDoc(out.bytes);
+    return { was: text, out, xml: documentXmlOf(out.bytes), again: again.split.claims };
+  };
+
+  it('are read, and taken away again, where only the style gives them', () => {
+    const styles =
+      '<w:styles><w:style w:type="paragraph" w:styleId="Claim"><w:pPr><w:numPr>' +
+      '<w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>';
+    const claim = (text: string) => para(text, { style: 'Claim' });
+    const { was, out, xml, again } = edit(
+      [claim('A device (10) having a housing (12).'), claim('A device (10) of claim 1.')],
+      (c) => c.replace('having a', 'having\na') + '\n3. New (14).',
+      { 'word/styles.xml': styles }
+    );
+    expect(was).toBe('1. A device (10) having a housing (12).\n2. A device (10) of claim 1.');
+    expect(again).toBe(
+      '1. A device (10) having\na housing (12).\n2. A device (10) of claim 1.\n3. New (14).'
+    );
+    // Without a word about it Word would go on numbering the second half.
+    expect(xml).toContain(
+      '<w:pStyle w:val="Claim"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/>'
+    );
+    expect(out).toMatchObject({ verified: true, renumbered: undefined });
+  });
+
+  it('run on across two lists with one definition, so nothing is renumbered', () => {
+    const two =
+      '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>' +
+      '<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>';
+    const { abstract } = list(1, level(0, '%1.'));
+    const { was, out } = edit(
+      [item('A (10).'), item('B (10).', 2)],
+      () => '1. A (10).\n2. New (12).\n3. B (10).',
+      { 'word/numbering.xml': `<w:numbering>${abstract}${two}</w:numbering>` }
+    );
+    expect(was).toBe('1. A (10).\n2. B (10).');
+    expect(out).toMatchObject({ verified: true, renumbered: undefined });
+  });
+
+  it('are reported where a second list starts at a number of its own', () => {
+    const three = level(0, '%1.').replace('w:start w:val="1"', 'w:start w:val="2"');
+    const lists = numberingXml([list(1, level(0, '%1.')), list(2, three)]);
+    const { was, out } = edit(
+      [item('A (10).'), item('B (10).', 2)],
+      () => '1. A (10).\n2. New (12).\n3. B (10).',
+      { 'word/numbering.xml': lists }
+    );
+    expect(was).toBe('1. A (10).\n2. B (10).');
+    expect(out).toMatchObject({ verified: true, renumbered: { typed: 3, word: 2 } });
+  });
+
+  it('do not turn the steps of a method into claims once the claim is reworded', () => {
+    const steps = [item('heating (S1);', 2), item('cooling (S2).', 2)];
+    const { was, out, xml } = edit(
+      [item('A method of:'), ...steps, item('The method of claim 1.')],
+      (c) => c.replace('A method of:', 'A method. Its steps are.').replace('cooling', 'chilling')
+    );
+    expect(was).toBe('1. A method of:\nheating (S1);\ncooling (S2).\n2. The method of claim 1.');
+    expect(xml).toContain(steps[0]);
+    expect(xml).toContain(steps[1].replace('cooling', 'chilling'));
+    expect(out).toMatchObject({ verified: true, diffs: [], renumbered: undefined });
+  });
+});
+
+const LONG = 'the cover 14, the shaft 16 and the bearing 18 in a frame 20. '.repeat(6);
+
+describe('what a paragraph holds besides text', () => {
+  const r = (content: string) => `<w:r>${content}</w:r>`;
+  const PICTURE = r('<w:drawing><wp:docPr id="1"/></w:drawing>');
+  const NOTE = r('<w:footnoteReference w:id="2"/>');
+  const p = (...runs: string[]) => `<w:p>${runs.join('')}</w:p>`;
+  const t = (text: string) => r(`<w:t xml:space="preserve">${text}</w:t>`);
+
+  const edit = (body: string, change: (description: string) => string) => {
+    const imported = importPatentDoc(makeDocx(DESC(body)));
+    const { description, claims } = imported.split;
+    const out = exportPatentDoc(imported, { description: change(description), claims });
+    const xml = documentXmlOf(out.bytes);
+    expect(xmlFault(xml)).toBe('');
+    return { out, xml };
+  };
+
+  it('stays when its text is edited', () => {
+    const body = p(t('The device 10'), NOTE, t(' has a housing 12.'), PICTURE);
+    const { out, xml } = edit(body, (d) => d.replace('12', '14'));
+    expect(xml).toContain(body.replace('12', '14'));
+    expect(out).toMatchObject({ verified: true, notesLost: undefined });
+  });
+
+  it('stays when the blank line that stands for a picture is deleted', () => {
+    const body = para('The device 10.') + p(PICTURE) + para('The cover 12.');
+    const { out, xml } = edit(body, (d) => d.replace('\n\n', '\n'));
+    expect(xml).toContain(p(PICTURE));
+    expect(out).toMatchObject({ verified: true, diffs: [] });
+  });
+
+  it('stays, without a number or the text, when its paragraph is deleted', () => {
+    const num = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+    const body = para('The device 10.') + p(`<w:pPr>${num}</w:pPr>`, t('Gone.'), PICTURE);
+    const { out, xml } = edit(body, () => 'The device 10.');
+    expect(xml).toContain(PICTURE);
+    expect(xml).not.toMatch(/Gone|numPr/);
+    expect(out.verified).toBe(true);
+  });
+
+  it('is reported when it is a footnote and goes with a deleted paragraph', () => {
+    const body = para('The device 10.') + p(t('Gone.'), NOTE);
+    const { out } = edit(body, () => 'The device 10.');
+    expect(out).toMatchObject({ verified: true, notesLost: 1 });
+  });
+
+  it('stays with its own text when the paragraph above is split and both are edited', () => {
+    const body =
+      para('The device 10 has a housing 12 and a cover 14.') + p(t('The shaft 16 turns.'), NOTE);
+    const { xml } = edit(
+      body,
+      () => 'The device 10 has a housing 12\nand a cover 14.\nThe shaft 18 turns.'
+    );
+    expect(xml).toContain(p(t('The shaft 18 turns.'), NOTE));
+  });
+});
+
+it('exports a document in which every paragraph changed in good time', () => {
+  // Applied one by one, each splice copied the whole document: 4 s for this one.
+  const body = DESC(
+    Array.from({ length: 3000 }, (_, i) =>
+      para(`Paragraph ${i}: the housing 12 holds ${LONG}`)
+    ).join('')
+  );
+  const imported = importPatentDoc(makeDocx(body));
+  const { description, claims } = imported.split;
+  const t0 = performance.now();
+  const out = exportPatentDoc(imported, { description: description.replace(/12/g, '14'), claims });
+  expect(out.verified).toBe(true);
+  expect(performance.now() - t0).toBeLessThan(4000);
 });
