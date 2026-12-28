@@ -956,6 +956,46 @@ describe('Figures: a method flowchart', () => {
     expect(inFlow()).toEqual(['I', 'II', 'Fig. 3']);
   });
 
+  it('puts sub-steps into the box of a step, and takes them out with it', async () => {
+    await setup(method);
+    add();
+    const into = (sub: string, step: string) =>
+      fireEvent.click(screen.getByLabelText(`Add sub-step ${sub} inside the box of ${step}`));
+    into('I.1', 'I');
+    into('I.2', 'I');
+    fireEvent.click(screen.getByText('+ Sub-step III.1'));
+    const rows = () =>
+      [...document.querySelectorAll<HTMLInputElement>('.flow-sign')].map(
+        (x) => (x.closest('.sub') ? '- ' : '') + x.value
+      );
+    expect(rows()).toEqual(['I', '- I.1', '- I.2', 'II', 'III', '- III.1']);
+    expect([...inFlow()].sort()).toEqual(['Fig. 3', 'I', 'I.1', 'I.2', 'II', 'III', 'III.1']);
+    // Three steps and two sub-steps in a row each.
+    expect(heads()).toBe(3);
+    fireEvent.click(screen.getByLabelText('Insert a step after I.1'));
+    expect(rows().slice(0, 5)).toEqual(['I', '- I.1', '- I.2', '- I.3', 'II']);
+    // It follows what is in its box, and nothing else.
+    const el = field('Step I.3 follows');
+    enter(el, 'II');
+    expect(el.value).toBe('');
+    enter(el, 'I.1');
+    expect(el.value).toBe('I.1');
+    fireEvent.click(screen.getByTitle('Remove step I and its sub-steps'));
+    expect(rows()).toEqual(['I', 'II', '- II.1']);
+  });
+
+  it('moves a step into a box, or out of it, by its numeral', async () => {
+    await setup(method);
+    add();
+    enter(field('Numeral of step II'), 'i.1');
+    expect(field('Numeral of step I.1').closest('.sub')).not.toBeNull();
+    // The step after it counts on from the one around it.
+    expect(field('Step II follows').placeholder).toBe('I');
+    enter(field('Numeral of step I.1'), 'II');
+    expect(document.querySelector('.flow-step.sub')).toBeNull();
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'Fig. 3']);
+  });
+
   it('offers the numerals that come into the text later', async () => {
     const { rerender, props } = await setup(method);
     add();

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PER_SHEET,
+  addSigns,
   chartFigs,
   follows,
+  hosts,
   insertAfter,
   isRoman,
   parseAfter,
@@ -10,7 +12,6 @@ import {
   setAfter,
   setSign,
   stepSigns,
-  withSigns,
 } from '../../logic/figures/flow.ts';
 import { asSign } from '../../logic/figures/typeSign.ts';
 import type { Flow, Step } from '../../logic/figures/flow.ts';
@@ -48,7 +49,8 @@ const twiceIn = (signs: string[]) => signs.filter((s, i) => signs.indexOf(s) !==
 // ── THE STEPS OF A METHOD ────────────────────────────────────────────────────
 // One row per box: its numeral, and which step it follows. Both are filled in by
 // themselves — the numerals count on, a step follows the one above it — so a plain
-// sequence takes no typing at all, and a branch or a repetition one field.
+// sequence takes no typing at all, and a branch or a repetition one field. The rows of
+// sub-steps are set in below the step whose box they stand in.
 export function FlowPanel(p: FlowPanelProps) {
   const { t, flow } = p;
   const { charts } = flow;
@@ -145,14 +147,16 @@ function Steps({ t, steps, names, bad, open, onActive, onEdit }: StepsProps) {
   const twice = twiceIn(signs);
   const signOf = new Map(steps.map((s, i) => [s.id, signs[i] ?? '']));
   const before = follows(steps).map((ids) => ids.map((id) => signOf.get(id)).join(', ') || '–');
-  const add = (after: number | null) =>
-    onEdit((all, newId) => insertAfter(all, after, [{ id: newId() }]));
-  const take = () =>
-    onEdit((all, newId) => {
-      const more = open.map((sign) => ({ id: newId(), sign }));
-      const next = insertAfter(all, null, more);
-      return withSigns(next, stepSigns(next));
-    });
+  const host = hosts(steps);
+  const add = (after: number | null, sub?: boolean) =>
+    onEdit((all, newId) => insertAfter(all, after, [sub ? { id: newId(), sub } : { id: newId() }]));
+  const take = () => onEdit((all, newId) => addSigns(all, open, newId));
+  /** What the next sub-step of a step will be called. */
+  const nextIn = (id: number) => {
+    const more = insertAfter(steps, id, [{ id: 0, sub: true }]);
+    return stepSigns(more)[more.findIndex((s) => !s.id)] ?? '';
+  };
+  const last = steps[host.lastIndexOf(null)];
 
   return (
     <ol className="flow-steps">
@@ -166,7 +170,7 @@ function Steps({ t, steps, names, bad, open, onActive, onEdit }: StepsProps) {
           <li
             key={s.id}
             data-row={s.id}
-            className="flow-step"
+            className={s.sub ? 'flow-step sub' : 'flow-step'}
             onFocusCapture={() => onActive(s.id)}
             onBlurCapture={() => onActive(null)}
           >
@@ -191,18 +195,28 @@ function Steps({ t, steps, names, bad, open, onActive, onEdit }: StepsProps) {
               }
             />
             <span className="fig-term">{names.get(sign)}</span>
+            {!s.sub && (
+              <button
+                className="fig-act flow-in"
+                title={t.flowInto(sign, nextIn(s.id))}
+                aria-label={t.flowInto(sign, nextIn(s.id))}
+                onClick={() => add(s.id, true)}
+              >
+                ↳
+              </button>
+            )}
             <button
               className="fig-act"
               title={t.flowInsert(sign)}
               aria-label={t.flowInsert(sign)}
-              onClick={() => add(s.id)}
+              onClick={() => add(s.id, s.sub)}
             >
               +
             </button>
-            {steps.length > 1 && (
+            {(s.sub || host.indexOf(null) !== host.lastIndexOf(null)) && (
               <button
                 className="fig-act"
-                title={t.flowRemove(sign)}
+                title={host.includes(i) ? t.flowRemoveAll(sign) : t.flowRemove(sign)}
                 aria-label={t.flowRemove(sign)}
                 onClick={() => onEdit((all) => removeStep(all, s.id))}
               >
@@ -217,6 +231,11 @@ function Steps({ t, steps, names, bad, open, onActive, onEdit }: StepsProps) {
         <button className="file-btn" onClick={() => add(null)}>
           + {t.flowAdd}
         </button>
+        {last && (
+          <button className="file-btn" title={t.flowSubHint} onClick={() => add(null, true)}>
+            + {t.flowSub(nextIn(last.id))}
+          </button>
+        )}
         {open.length > 0 && (
           <button className="file-btn" title={t.flowTakeHint} onClick={take}>
             {t.flowTake(open)}

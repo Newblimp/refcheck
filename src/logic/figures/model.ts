@@ -1,6 +1,6 @@
 import { settle } from './captions.ts';
 import { figNumbers } from './figureRefs.ts';
-import { chartFigs, nextSign, signAfter, stepSigns, withSigns } from './flow.ts';
+import { addSigns, chartFigs, nextSign, renumberStep, signAfter, stepSigns } from './flow.ts';
 import { boxesOverlap } from './geometry.ts';
 import { A4 } from './imageSheet.ts';
 import { patchAt, retype } from './relabel.ts';
@@ -159,16 +159,13 @@ export function addSheets(doc: FigDoc, sheets: NewSheet[]): FigDoc {
 const STEPS = 3;
 
 /** The steps with these numerals, or, without any, a few that carry on from the other
- *  flowcharts. */
+ *  flowcharts; numbered from `id` on. */
 function newChart(doc: FigDoc, signs: string[], id: number): Step[] {
   const all = kept(doc).sheets.flatMap((s) => s.flow?.charts ?? []);
   const numerals = signs.length ? signs : [signAfter(all)];
   while (!signs.length && numerals.length < STEPS)
     numerals.push(nextSign(numerals[numerals.length - 1] ?? ''));
-  return withSigns(
-    numerals.map((_, i) => ({ id: id + i })),
-    numerals
-  );
+  return addSigns([], numerals, () => id++);
 }
 
 /** A new last sheet with a flowchart of the steps with these numerals. */
@@ -430,13 +427,7 @@ export const renumber = (doc: FigDoc, from: string, to: string, term: string): F
   ...doc,
   sheets: doc.sheets.map((s) => {
     if (s.flow?.charts.some((c) => stepSigns(c).includes(from))) {
-      // The other steps keep the numerals they have.
-      const charts = s.flow.charts.map((c) =>
-        withSigns(
-          c,
-          stepSigns(c).map((x) => (x === from ? to : x))
-        )
-      );
+      const charts = s.flow.charts.map((c) => renumberStep(c, from, to));
       s = { ...s, flow: { ...s.flow, charts } };
     }
     return s.labels.some((l) => l.sign === from)

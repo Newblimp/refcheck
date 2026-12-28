@@ -196,6 +196,17 @@ describe('flowcharts', () => {
     expect(fixed.sheets.map((s) => !!s.flow)).toEqual([true, false]);
   });
 
+  it('take sub-steps of the text into the box of their step', () => {
+    const d = addFlow(docOf(), ['I', 'I.1', 'I.2', 'II']);
+    const [chart] = d.sheets[0].flow!.charts;
+    expect(chart.map((s) => !!s.sub)).toEqual([false, true, true, false]);
+    expect(steps(d, 0)).toEqual(['I', 'I.1', 'I.2', 'II']);
+    expect(d.seq).toBe(Math.max(...chart.map((s) => s.id)));
+    expect(steps(renumber(d, 'I', 'III', ''), 0)).toEqual(['III', 'III.1', 'III.2', 'II']);
+    // A further one carries on after the step, not after its sub-steps.
+    expect(steps(addFlow(addFlow(docOf(), ['I', 'I.1']), []), 1)).toEqual(['II', 'III', 'IV']);
+  });
+
   it('take new steps with ids of their own', () => {
     let d = addFlow(docOf({}), []);
     d = editSteps(d, d.sheets[1].id, 0, (all, newId) => insertAfter(all, null, [{ id: newId() }]));

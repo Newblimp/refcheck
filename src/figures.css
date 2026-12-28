@@ -328,6 +328,14 @@
   gap: 6px;
   margin-bottom: 5px;
 }
+.flow-step.sub {
+  border-left: 2px solid var(--border);
+  margin-left: 10px;
+  padding-left: 10px;
+}
+.flow-step .flow-in {
+  opacity: 1;
+}
 .flow-step input {
   background: var(--bg);
   border: 1px solid var(--border);
