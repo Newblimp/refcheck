@@ -4,7 +4,7 @@ import type { Box } from './geometry.ts';
 // offices prescribe for drawings (PCT Rule 11.6(c): 2.5 cm top and left, 1.5 cm
 // right, 1 cm bottom), which also leaves paper around the drawing for the signs.
 
-const A4 = { w: 595.28, h: 841.89 };
+export const A4 = { w: 595.28, h: 841.89 };
 const CM = 72 / 2.54;
 const MARGIN = { top: 2.5 * CM, left: 2.5 * CM, right: 1.5 * CM, bottom: 1 * CM };
 
@@ -14,6 +14,14 @@ export interface ImageSheet {
   image: Box;
   matrix: number[];
 }
+
+/** The part of a sheet a drawing may take up. */
+export const usable = (w: number, h: number): Box => ({
+  x0: MARGIN.left,
+  y0: MARGIN.top,
+  x1: w - MARGIN.right,
+  y1: h - MARGIN.bottom,
+});
 
 /** Lay a picture of `pw`×`ph` pixels out on its sheet. */
 export function layOutImage(pw: number, ph: number): ImageSheet {

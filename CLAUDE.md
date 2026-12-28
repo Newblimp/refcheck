@@ -22,8 +22,8 @@ A patent draft must keep its reference signs (`10`, `12a`, `I.1`) and their term
 
 It also **makes** the other half of a draft: the **figure editor** puts the signs onto uploaded
 drawings (PDF or images, scans and handwriting included) with leader lines, checks them against
-the text and exports a PDF. **Nothing leaves the browser**: no feature may send a draft or a
-drawing anywhere, reading scans included.
+the text and exports a PDF. The flowchart of a method it draws itself. **Nothing leaves the browser**:
+no feature may send a draft or a drawing anywhere, reading scans included.
 
 What it must NOT report matters as much: a checker that cries wolf gets switched off. The
 clearest case is **Cumulative References** below ("erste Welle 10 … die Wellen 10, 20 und
@@ -128,6 +128,7 @@ src/
       autoPlace.ts      buildInk / bestSpot / distribute / connectParked — where a number goes
       figureRefs.ts     "Fig. 2 shows …" → which signs belong to which figure
       check.ts          textSigns / checkFigures / sheetQueue / nextInQueue
+      flow.ts           The method flowchart: numerals, which step follows which, layoutFlow
       typeSign.ts       Digits typed over the figure → a sign; "24 spring" → sign and term
       readSheet.ts      readSheet — a scanned sheet → its figure numbers and signs
       captions.ts       isCaption / readCaption / settle — "Fic.1" → 1, 14 beside 1b → 1a
@@ -157,7 +158,8 @@ src/
     LazyFigures.tsx     The seam to the figure editor
     figures/            Figures.tsx (workspace: next sign, keyboard, export), Stage.tsx (the
                         sheet and every gesture on it), LabelView.tsx, SignPalette.tsx (the
-                        list, which IS the check), SheetStrip.tsx, useFigures.ts (document,
+                        list, which IS the check), FlowPanel.tsx and FlowView.tsx (a flowchart's
+                        steps, and its drawing), SheetStrip.tsx, useFigures.ts (document,
                         undo, saving), useReading.ts (scans, in the background), ocr.ts /
                         ocr.worker.ts — the ONLY importer of onnxruntime-web —, store.ts
                         (IndexedDB), engine.ts — the ONLY importer of pdfjs-dist, and the
@@ -205,6 +207,7 @@ src/
 | `checkFigures()` / `sheetQueue()` / `signsByFigure()`                | `logic/figures/check.ts`, `figureRefs.ts`             | Missing/unknown signs; what a sheet still needs; which figure a sign is described with          |
 | `readSheet()` / `readCaption()` / `settle()`                         | `logic/figures/readSheet.ts`, `captions.ts`           | A scan → figure numbers and signs; a caption as a pen left it; readings settled by neighbours   |
 | `applyReading()` / `amend()`                                         | `logic/figures/model.ts`                              | Taking a reading in; changing every undo state at once                                          |
+| `layoutFlow()` / `stepsInText()` / `parseAfter()`                    | `logic/figures/flow.ts`                               | A flowchart as boxes and lines; the text's steps; "I, IV" → the steps followed                  |
 | `exportFigures()`                                                    | `logic/figures/exportPdf.ts`                          | The figures with their labels as one PDF                                                        |
 | `spawnBee()` / `stepBee()` / `beeGone()` / `countBees()`             | `logic/beeFlight.ts`, `beeCount.ts`                   | The easter egg                                                                                  |
 
@@ -412,6 +415,22 @@ unmounted (caret, scroll and undo survive), and the editor stays mounted behind 
   drafter). Signs already printed in the drawing's text layer count as placed. A sign whose
   term now has another number in the text offers `12 → 22` for all figures
 - Without a description it checks against the claims, then the reference list, then nothing
+- **A method flowchart** is a sheet nobody uploaded (`Sheet.flow`, `src: ''`): a box per step, joined
+  by arrows or plain lines, captioned "Fig. N". **A box holds the step's Roman numeral and nothing
+  else** — asked for that way, and PCT Rule 11.11 allows no more than short catchwords anyway. So the panel, which
+  takes the place of the palette, describes only the flow: a row per step with its numeral and what
+  it _follows_. Both fill themselves in (`Step.sign` and `Step.after` are set only where they differ
+  from counting on and from "the one above"), so a sequence takes no typing, and a branch, a
+  merge or a loop one field. A new chart starts with the Roman numerals of the text that are on no
+  figure yet (`stepsInText`, "step IV" included), else with three that carry on from the last chart
+- `layoutFlow` is the one layout, for screen, thumbnail and PDF. Steps stand in rows; a line that skips
+  a row passes the chart on the right, one that leads back up on the left, so **no line runs through
+  a box** (a test draws 300 random flows). Lines share a level stretch only where that still
+  says who goes where (`isSquare`). A long sequence wraps into columns before the type shrinks; the size
+  control then shows the size really drawn, and warns below 3.2 mm
+- A flowchart always has a figure number, as its caption is ours to write; drawings added after a
+  chart that was there first go before it. Its numerals count as placed in the check, nothing is
+  ever placed on it, and a failed layout is not possible (the type shrinks until it fits)
 - **Import**: PDF pages with more than 1200 characters are prose and left out, with an "Add
   anyway"; images are laid out on A4 inside the PCT margins. TIFF and password-protected PDFs are refused by name
 - **Figure numbers** come from the PDF's own text where it names them. Everything else is `unread`:
@@ -748,7 +767,7 @@ file and one for the document.
 
 `npm run budget` (CI, after the build) measures gzipped transfer: **critical path 43.3 KB /
 50 KB** (index.html with inline CSS 5.9, entry chunk 29.8, vendor 7.4), **precached shell
-100.2 KB / 110 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
+106.3 KB / 110 KB**, and on a ceiling of their own the **PDF libraries 669 KB / 720 KB** (PDF.js
 102 + its worker 394, pdf-lib 172). Ceilings, not targets.
 
 The PDF libraries are precached too (offline import and export must work) but in the
@@ -806,7 +825,7 @@ Native ES modules: run through the dev/preview server, not from disk.
 
 ## Testing
 
-`npm test` runs **1049 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
+`npm test` runs **1093 tests** in ~13 s. Logic tests run under `node`; only `*.ui.test.tsx`
 runs under `jsdom` (`environmentMatchGlobs` in `vite.config.ts`; `src/test/setup.ts` adds
 jest-dom and `matchMedia`/`clipboard` stubs). `build/` is included, so the plugins are
 tested too.
@@ -849,8 +868,8 @@ Coverage by area (what each file pins that is easy to break):
 | `docx/read.test.ts`, `write.test.ts`, `lineDiff.test.ts`, `claimNumbering.test.ts`, `xmlText.test.ts`, `verify.test.ts`, `integrity.test.ts`                         | the reader/writer mirror, byte-identical untouched parts, claim alignment and numbering style, LCS bail-out, forbidden characters, verification in both directions, **the insertion/replacement collision**, `orderSplices` refusals                                                                                                                                                                                                                                                                                                                                  |
 | `palette.test.ts`                                                                                                                                                    | AA contrast of every token on every surface in both themes, ramp ordering, the stylesheet scans                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `beeFlight.test.ts`, `i18n.test.ts`, `swPrecache.test.ts`, `swInstall.test.ts`, `inlineCss.test.ts`, `budget.test.ts`                                                | the flight model, EN/DE key parity, the precache list and build id, the shipped install handler, stylesheet inlining + HTML comment stripping, the budget arithmetic                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, reading a sheet with stand-in networks (turned, prose, votes), captions by hand and what must not be one, counted and read numbers across undo, the swing of a leader, the font cut down to size (composed glyphs, refused embedding), and the exported PDF read back: rotated and cropped pages, which font it carries, protected files                                                                                 |
-| `figures/Figures.ui.test.tsx`, `AppFigures.ui.test.tsx`                                                                                                              | the figure editor in jsdom with `engine.ts` and `store.ts` mocked: every gesture, warnings, renumbering, selecting from the list, new signs with a term, readings coming in, distribute/connect, undo, saving, export; and App's side: which files go where, shared shortcuts, Reset                                                                                                                                                                                                                                                                                  |
+| `figures/*.test.ts`                                                                                                                                                  | placement (clear paper, no crossed leaders, page numbers ignored, speed), the queue and the check, figure mentions EN/DE, undo, typed signs, reading a sheet with stand-in networks (turned, prose, votes), flowcharts, captions by hand and what must not be one, counted and read numbers across undo, the swing of a leader, the font cut down to size (composed glyphs, refused embedding), and the exported PDF read back: rotated and cropped pages, which font it carries, protected files                                                                     |
+| `figures/Figures.ui.test.tsx`, `AppFigures.ui.test.tsx`                                                                                                              | the figure editor in jsdom with `engine.ts` and `store.ts` mocked: every gesture, warnings, renumbering, selecting from the list, new signs with a term, readings coming in, distribute/connect, the flowchart panel, undo, saving, export; and App's side: which files go where, shared shortcuts, Reset                                                                                                                                                                                                                                                             |
 | `use*.ui.test.tsx`                                                                                                                                                   | debouncing and the deferred first render; persistence (debounce, flush, quota, codecs); hotkeys; file drop counting; that `useEditorSync` reads no geometry at mount                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `App.ui.test.tsx`                                                                                                                                                    | the app end to end in jsdom: cards, dismissal, cycling and term chips, the reference list copy, `.docx` import/undo/export, the context menu (extend, insert sign, fix sign), find bar, keyboard navigation, panes, landmarks, reference-list check, claim statistics, the claim tree (chain lighting, jump), the bee                                                                                                                                                                                                                                                 |
 

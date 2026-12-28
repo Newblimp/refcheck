@@ -1,22 +1,26 @@
 import { describe, it, expect } from 'vitest';
 import {
+  addFlow,
   addLabels,
   addSheets,
   amend,
   applyReading,
   commit,
+  editSteps,
   isLoose,
   patchLabels,
   redo,
   removeLabel,
   removeSheet,
   renumber,
+  setArrows,
   setFigs,
   startHistory,
   toggleSkip,
   undo,
 } from './model.ts';
 import { docOf, labelOf, sheetOf } from './fixture.ts';
+import { insertAfter, stepSigns } from './flow.ts';
 import type { FigDoc, Sheet } from './model.ts';
 
 describe('figure document', () => {
@@ -138,7 +142,68 @@ describe('figure numbers', () => {
   });
 });
 
+describe('flowcharts', () => {
+  const steps = (d: FigDoc, i: number) => stepSigns(d.sheets[i].flow!.steps);
+
+  it('come last, on A4, with the next figure number', () => {
+    const d = addFlow(docOf({ figs: '1' }, { figs: '2a, 2b' }), ['I', 'II', 'IV']);
+    expect(figs(d)).toEqual(['1', '2a, 2b', '3']);
+    expect(d.sheets[2]).toMatchObject({ w: 595.28, h: 841.89, src: '', labels: [] });
+    expect(steps(d, 2)).toEqual(['I', 'II', 'IV']);
+    const ids = d.sheets.flatMap((s) => [s.id, ...(s.flow?.steps ?? []).map((x) => x.id)]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(Math.max(...ids)).toBe(d.seq);
+  });
+
+  it('carry the numerals on where the text has none, and the choice of lines', () => {
+    let d = addFlow(docOf(), []);
+    expect(steps(d, 0)).toEqual(['I', 'II', 'III']);
+    d = addFlow(setArrows(d, d.sheets[0].id, false), []);
+    expect(steps(d, 1)).toEqual(['IV', 'V', 'VI']);
+    expect(d.sheets[1].flow?.arrows).toBe(false);
+  });
+
+  it('always have a number, as their caption is ours to write', () => {
+    let d = addFlow(docOf({ figs: '2' }), []);
+    d = addSheets(setFigs(d, 1, '1'), [sheetOf({ figs: '2' }), sheetOf({ figs: '5' })]);
+    expect(figs(d)).toEqual(['1', '6', '2', '5']);
+  });
+
+  it('follow the drawings that are added after them, unless numbered by hand', () => {
+    const d = addFlow(docOf(), []);
+    const later = addSheets(d, [sheetOf(), sheetOf()]);
+    expect(later.sheets.map((s) => !!s.flow)).toEqual([false, false, true]);
+    expect(figs(later)).toEqual(['1', '2', '3']);
+    const fixed = addSheets(setFigs(d, d.sheets[0].id, '1'), [sheetOf()]);
+    expect(fixed.sheets.map((s) => !!s.flow)).toEqual([true, false]);
+  });
+
+  it('take new steps with ids of their own', () => {
+    let d = addFlow(docOf({}), []);
+    d = editSteps(d, d.sheets[1].id, (all, newId) => insertAfter(all, null, [{ id: newId() }]));
+    expect(steps(d, 1)).toEqual(['I', 'II', 'III', 'IV']);
+    expect(d.sheets[1].flow?.steps[3].id).toBe(d.seq);
+    // A sheet without steps has none to edit.
+    expect(editSteps(d, 1, () => []).sheets[0].flow).toBeUndefined();
+  });
+
+  it('follow a numeral that changes in the text, the other steps staying what they are', () => {
+    const d = renumber(addFlow(docOf({}), ['I', 'II', 'III']), 'II', 'IX', '');
+    expect(steps(d, 1)).toEqual(['I', 'IX', 'III']);
+  });
+});
+
 describe('amend', () => {
+  it('does not take two states of a flowchart for one', () => {
+    const start = addFlow(docOf({ unread: true }), []);
+    const id = start.sheets[1].id;
+    let h = commit(startHistory(start), setArrows(start, id, false));
+    h = amend(h, (all) => applyReading(all, 1, reading(['4'])));
+    expect(figs(h.now)).toEqual(['4', '5']);
+    expect(h.now.sheets[1].flow?.arrows).toBe(false);
+    expect(undo(h).now.sheets[1].flow?.arrows).toBe(true);
+  });
+
   it('reaches every state, takes no undo step, and keeps shared sheets shared', () => {
     const start = docOf({ unread: true }, {});
     let h = startHistory(start);

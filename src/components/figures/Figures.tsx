@@ -9,20 +9,25 @@ import { bestSpot, connectParked, distribute, sizeOn } from '../../logic/figures
 import { checkFigures, nextInQueue, sheetQueue, textSigns } from '../../logic/figures/check.ts';
 import { signsByFigure } from '../../logic/figures/figureRefs.ts';
 import { MIN_DIGIT_MM, digitMm } from '../../logic/figures/geometry.ts';
+import { layoutFlow, stepsInText } from '../../logic/figures/flow.ts';
 import {
+  addFlow,
   addLabels,
+  editSteps,
   findSheet,
   isLoose,
   patchLabels,
   removeLabel,
   removeSheet,
   renumber,
+  setArrows,
   setFigs,
   toggleSkip,
 } from '../../logic/figures/model.ts';
 import { asSign, typeKey } from '../../logic/figures/typeSign.ts';
 import { localArial } from './arial.ts';
 import { inkMap, rasterFor } from './engine.ts';
+import { FlowPanel } from './FlowPanel.tsx';
 import { SheetStrip } from './SheetStrip.tsx';
 import { SignPalette } from './SignPalette.tsx';
 import { Stage } from './Stage.tsx';
@@ -38,6 +43,7 @@ import type { Pt } from '../../logic/figures/geometry.ts';
 import type { FigDoc, LabelPatch, Leader, Sheet } from '../../logic/figures/model.ts';
 import type { Typed } from '../../logic/figures/typeSign.ts';
 import type { ReadSheet } from './engine.ts';
+import type { StepChange } from './FlowPanel.tsx';
 import type { Armed, Proposal, Zoom } from './Stage.tsx';
 
 export interface FiguresProps {
@@ -107,6 +113,8 @@ export function Figures(props: FiguresProps) {
   const [editing, setEditing] = useState<number | null>(null);
   const [hot, setHot] = useState<string | null>(null);
   const [busy, setBusy] = useState<'reading' | 'exporting' | null>(null);
+  const [stepFocus, setStepFocus] = useState<{ id: number } | null>(null);
+  const [activeStep, setActiveStep] = useState<number | null>(null);
   const typed = useRef<Typed | null>(null);
   const typeRef = useRef<HTMLInputElement | null>(null);
 
@@ -180,8 +188,9 @@ export function Figures(props: FiguresProps) {
       const i = doc.sheets.findIndex((s) => s.id === id);
       const s = doc.sheets[i];
       const f = s?.figs.trim();
-      // Only counted: say so until somebody has read or confirmed it.
-      return f ? t.fig(f) + (s?.from === 'count' ? '?' : '') : t.sheet(i + 1);
+      // Only counted: say so until somebody has read or confirmed it. The caption of
+      // a flowchart is written by us, so there is nothing to confirm.
+      return f ? t.fig(f) + (s?.from === 'count' && !s.flow ? '?' : '') : t.sheet(i + 1);
     },
     [doc.sheets, t]
   );
@@ -195,7 +204,7 @@ export function Figures(props: FiguresProps) {
     [sheet]
   );
   const armed = useMemo<Armed | null>(() => {
-    if (!sheet || pick === 'off') return null;
+    if (!sheet || sheet.flow || pick === 'off') return null;
     const arm = (sign: string, term = names.get(sign) ?? ''): Armed => ({
       sign,
       term,
@@ -229,6 +238,11 @@ export function Figures(props: FiguresProps) {
   }, [sheet?.id, source, active]);
 
   const size = sheet ? sizeOn(sheet, doc.size) : doc.size;
+  const flow = sheet?.flow;
+  const chart = useMemo(
+    () => (sheet?.flow ? layoutFlow({ ...sheet, flow: sheet.flow }, size) : null),
+    [sheet, size]
+  );
   const sheetInk = ink && ink.id === sheet?.id ? ink.map : null;
 
   const propose = useCallback(
@@ -348,6 +362,7 @@ export function Figures(props: FiguresProps) {
     setSel(null);
     setEditing(null);
     setPick(null);
+    setStepFocus(null);
     typed.current = null;
   }, []);
   const turn = (by: number) => {
@@ -358,10 +373,28 @@ export function Figures(props: FiguresProps) {
   const onJump = useCallback(
     (at: Placement) => {
       openSheet(at.sheet);
-      if (at.label !== null) setSel({ id: at.label, picked: true });
+      if (at.label === null) return;
+      if (findSheet(figs.live.current.now, at.sheet)?.flow) setStepFocus({ id: at.label });
+      else setSel({ id: at.label, picked: true });
     },
-    [openSheet]
+    [openSheet, figs.live]
   );
+
+  // ── Flowcharts ──
+  /** The steps of the text no figure shows: what a new flowchart starts with. */
+  const openSteps = useMemo(() => {
+    const done = new Set([...check.placed.map((r) => r.sign), ...doc.skipped]);
+    const all = stepsInText(props.desc ? props.descText : '', text.signs);
+    return all.filter((s) => !done.has(s));
+  }, [check, text, doc.skipped, props.desc, props.descText]);
+  const onAddFlow = useCallback(() => {
+    const { sheets } = edit((d) => addFlow(d, openSteps));
+    const added = sheets[sheets.length - 1];
+    if (added) openSheet(added.id);
+  }, [edit, openSheet, openSteps]);
+  const onSteps = (change: StepChange) =>
+    void (sheet && edit((d) => editSteps(d, sheet.id, change)));
+  const onArrows = (arrows: boolean) => sheet && edit((d) => setArrows(d, sheet.id, arrows));
 
   // ── Distributing ──
   const park = (d: FigDoc, on: Sheet, signs: SignName[], map: InkMap | null): FigDoc => {
@@ -484,7 +517,7 @@ export function Figures(props: FiguresProps) {
         loadExport(),
         fetch(fontUrl).then((r) => r.arrayBuffer()),
       ]);
-      const used = new Set(doc.sheets.filter((s) => !s.image).map((s) => s.src));
+      const used = new Set(doc.sheets.filter((s) => !s.image && !s.flow).map((s) => s.src));
       const pdfs = new Map<string, Uint8Array>();
       for (const id of used) {
         const src = sources.get(id);
@@ -502,7 +535,7 @@ export function Figures(props: FiguresProps) {
       });
       // Named after the PDF the drawings came in; one image of several says
       // nothing about the set.
-      const from = doc.sheets.find((s) => !s.image);
+      const from = doc.sheets.find((s) => !s.image && !s.flow);
       const base = from && sources.get(from.src)?.name.replace(/\.[^.]+$/, '');
       const name = `${base || 'figures'}-signs.pdf`;
       download(out.bytes, name, 'application/pdf');
@@ -573,6 +606,13 @@ export function Figures(props: FiguresProps) {
       if (l) onPatch(l.id, { x: l.x + x * 2, y: l.y + y * 2, auto: false });
     };
     const act = (): boolean => {
+      if (flow) {
+        // There is nothing to place here, only sheets to turn and joins to choose.
+        const by = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
+        if (by) turn(by);
+        if (e.key === 'a' || e.key === 'l') onArrows(e.key === 'a');
+        return !!by || e.key === 'a' || e.key === 'l';
+      }
       switch (e.key) {
         case 'ArrowDown':
           return (e.shiftKey ? nudge(0, 1) : step(1), true);
@@ -681,6 +721,9 @@ export function Figures(props: FiguresProps) {
         <button className="fig-main-btn" onClick={props.onChoose} disabled={!!busy}>
           {t.choose}
         </button>
+        <button className="file-btn" onClick={onAddFlow} disabled={!ready} title={t.addFlowHint}>
+          {t.emptyFlow}
+        </button>
         <ol>
           {t.emptySteps.map((s) => (
             <li key={s}>{s}</li>
@@ -689,34 +732,50 @@ export function Figures(props: FiguresProps) {
       </main>
     );
 
-  const mm = digitMm(doc.size);
+  const mm = digitMm(chart?.size ?? doc.size);
   const nextSheet = doc.sheets[index + 1];
   const nextSource = nextSheet && sources.get(nextSheet.src);
   const styleNow = picked?.leader ?? doc.leader;
 
   return shell(
     <main className="figs">
-      <SignPalette
-        t={t}
-        source={text.source}
-        check={check}
-        queue={queue}
-        here={sheetName(sheet.id)}
-        sheetName={sheetName}
-        armed={armed?.sign ?? null}
-        chosen={chosen}
-        onChoose={onChoose}
-        onAddChosen={onAddChosen}
-        onArm={onArm}
-        onHot={setHot}
-        onSkip={onSkip}
-        onRenumber={onRenumber}
-        onJump={onJump}
-        onDistribute={onDistribute}
-        allCount={fillable.length}
-        onDistributeAll={onDistributeAll}
-        inputRef={typeRef}
-      />
+      {flow ? (
+        <FlowPanel
+          key={sheet.id}
+          t={t}
+          flow={flow}
+          names={names}
+          bad={bad}
+          open={openSteps}
+          crowded={!!chart && chart.size < size}
+          focus={stepFocus}
+          onActive={setActiveStep}
+          onEdit={onSteps}
+          onArrows={onArrows}
+        />
+      ) : (
+        <SignPalette
+          t={t}
+          source={text.source}
+          check={check}
+          queue={queue}
+          here={sheetName(sheet.id)}
+          sheetName={sheetName}
+          armed={armed?.sign ?? null}
+          chosen={chosen}
+          onChoose={onChoose}
+          onAddChosen={onAddChosen}
+          onArm={onArm}
+          onHot={setHot}
+          onSkip={onSkip}
+          onRenumber={onRenumber}
+          onJump={onJump}
+          onDistribute={onDistribute}
+          allCount={fillable.length}
+          onDistributeAll={onDistributeAll}
+          inputRef={typeRef}
+        />
+      )}
       <div className="fig-mid">
         <div className="fig-tools">
           <label className="fig-name" title={t.figsHint}>
@@ -725,10 +784,12 @@ export function Figures(props: FiguresProps) {
               key={sheet.id}
               value={sheet.figs}
               hint={t.figsHint}
-              guess={sheet.from === 'count'}
+              guess={sheet.from === 'count' && !flow}
               onChange={(v) => edit((d) => setFigs(d, sheet.id, v))}
             />
-            {sheet.from === 'count' && !!sheet.figs && <span title={t.countedHint}>?</span>}
+            {sheet.from === 'count' && !flow && !!sheet.figs && (
+              <span title={t.countedHint}>?</span>
+            )}
           </label>
           {reading.left > 0 && (
             <span className="fig-note" role="status" title={t.scanHint}>
@@ -740,20 +801,22 @@ export function Figures(props: FiguresProps) {
               {t.scanFailed}
             </span>
           )}
-          <div className="theme-toggle" role="group" aria-label={t.leaderLbl}>
-            {LEADERS.map(({ id, lbl, icon }) => (
-              <button
-                key={id}
-                className={styleNow === id ? 'active' : ''}
-                aria-pressed={styleNow === id}
-                title={t[lbl]}
-                aria-label={t[lbl]}
-                onClick={() => setLeader(id)}
-              >
-                <Glyph d={icon} />
-              </button>
-            ))}
-          </div>
+          {!flow && (
+            <div className="theme-toggle" role="group" aria-label={t.leaderLbl}>
+              {LEADERS.map(({ id, lbl, icon }) => (
+                <button
+                  key={id}
+                  className={styleNow === id ? 'active' : ''}
+                  aria-pressed={styleNow === id}
+                  title={t[lbl]}
+                  aria-label={t[lbl]}
+                  onClick={() => setLeader(id)}
+                >
+                  <Glyph d={icon} />
+                </button>
+              ))}
+            </div>
+          )}
           <div className="fig-group" role="group" aria-label={t.sizeLbl}>
             <button onClick={() => setSize(-1)} title={t.smaller} aria-label={t.smaller}>
               A−
@@ -813,6 +876,9 @@ export function Figures(props: FiguresProps) {
           t={t}
           sheet={sheet}
           source={source}
+          flow={chart}
+          activeStep={activeStep}
+          onStep={(id) => setStepFocus({ id })}
           next={nextSheet && nextSource ? { sheet: nextSheet, source: nextSource } : null}
           size={size}
           zoom={zoom}
@@ -852,7 +918,9 @@ export function Figures(props: FiguresProps) {
           bad={bad}
         />
         <div className="fig-hint" role="status">
-          {armed ? (
+          {flow ? (
+            <span>{t.flowHint}</span>
+          ) : armed ? (
             <>
               <span>
                 <b>{armed.sign}</b> {armed.term}
@@ -882,12 +950,14 @@ export function Figures(props: FiguresProps) {
         t={t}
         sheets={doc.sheets}
         sources={sources}
+        size={doc.size}
         current={sheet.id}
         sheetName={sheetName}
         open={openCounts}
         onOpen={openSheet}
         onRemove={onRemoveSheet}
         onAdd={props.onChoose}
+        onAddFlow={onAddFlow}
       />
     </main>
   );

@@ -11,7 +11,7 @@ import type { SignEntry } from '../extract.ts';
 // so a wrong guess costs a keystroke and never hides anything.
 
 const NUM = '\\d{1,3}[a-z]?';
-const SEP = `\\s*(?:,|;|&|${RANGE_DASHES}|\\b(?:${CONNECTOR_ALT})\\b)\\s*`;
+export const SEP = `\\s*(?:,|;|&|${RANGE_DASHES}|\\b(?:${CONNECTOR_ALT})\\b)\\s*`;
 const mention = () =>
   new RegExp(
     `\\b(?:figures?|figuren|figur|figs?|abbildungen|abbildung|abb)\\b\\.?\\s*(${NUM}(?:${SEP}${NUM})*)(?![\\p{L}\\d])`,

@@ -1,7 +1,8 @@
 import { zlibSync } from 'fflate';
 import { PDFDocument, PDFName } from 'pdf-lib';
 import { sizeOn } from './autoPlace.ts';
-import { overlayOps, PRIME_CODE } from './overlay.ts';
+import { layoutFlow } from './flow.ts';
+import { flowOps, overlayOps, PRIME_CODE } from './overlay.ts';
 import { cutDown } from './ttf.ts';
 import type { PDFPage, PDFRef } from 'pdf-lib';
 import type { FigDoc, Sheet } from './model.ts';
@@ -130,7 +131,7 @@ export async function exportFigures(input: ExportInput): Promise<ExportOutput> {
   // images, and copying page by page would write each of them once per page.
   const copied = new Map<number, PDFPage>();
   for (const [src, bytes] of pdfs) {
-    const wanted = figs.sheets.filter((s) => s.src === src && !s.image);
+    const wanted = figs.sheets.filter((s) => s.src === src && !s.image && !s.flow);
     if (!wanted.length) continue;
     try {
       const from = await PDFDocument.load(bytes, { updateMetadata: false });
@@ -154,12 +155,18 @@ export async function exportFigures(input: ExportInput): Promise<ExportOutput> {
     else {
       page = out.addPage([sheet.w, sheet.h]);
       matrix = [1, 0, 0, -1, 0, sheet.h];
-      if (!sheet.image) rasterized.push(sheet.id);
-      await drawRaster(page, sheet, await raster(sheet));
+      if (!sheet.flow) {
+        if (!sheet.image) rasterized.push(sheet.id);
+        await drawRaster(page, sheet, await raster(sheet));
+      }
     }
-    if (!sheet.labels.length) continue;
+    if (!sheet.flow && !sheet.labels.length) continue;
     const key = page.node.newFontDictionary('RefSign', font).decodeText();
-    write(page, overlayOps(sheet.labels, sizeOn(sheet, figs.size), matrix, key));
+    const size = sizeOn(sheet, figs.size);
+    // A flowchart is drawn here, and nothing can be placed on it.
+    if (sheet.flow)
+      write(page, flowOps(layoutFlow({ ...sheet, flow: sheet.flow }, size), matrix, key));
+    else write(page, overlayOps(sheet.labels, size, matrix, key));
   }
   return { bytes: await out.save(), rasterized, arial };
 }
