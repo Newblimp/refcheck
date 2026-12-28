@@ -1,14 +1,5 @@
 /**
  * How many blank lines sit at the start and end of `lines`.
- *
- * This one rule has two consumers that must agree exactly:
- *   • docSplit.toText  — trims blank edges when assembling a buffer from a .docx
- *   • docx/write.planEdits — must rebuild the identical line array to diff against
- *
- * They previously each had their own copy, joined only by a "mirror that here"
- * comment; changing one without the other silently corrupts round-trip export,
- * because the diff would line up against text the user never saw.
- *
  * @returns counts of blank lines at each edge
  */
 export function blankEdges(lines: string[]): { head: number; tail: number } {
@@ -19,8 +10,46 @@ export function blankEdges(lines: string[]): { head: number; tail: number } {
   return { head, tail };
 }
 
-/** The lines with blank edges removed. */
-export function trimBlankEdges(lines: string[]): string[] {
-  const { head, tail } = blankEdges(lines);
-  return lines.slice(head, lines.length - tail);
+/** The text a run of paragraphs puts in a buffer. */
+export interface BufferLines {
+  lines: string[];
+  /** lines[i] came from paragraph owner[i]. */
+  owner: number[];
+  /** Blank lines trimmed off the start of the first visible paragraph. */
+  before: string[];
+  /** Blank lines trimmed off the end of the last visible paragraph. */
+  after: string[];
+}
+
+/**
+ * Lay paragraphs out as buffer lines, without the blank edges.
+ *
+ * This one rule has three consumers that must agree exactly:
+ *   • docSplit.toText  — assembles a buffer from a .docx
+ *   • docx/write.planEdits — must rebuild the identical line array to diff against
+ *   • docx/verify — must know which paragraph a line of the file belongs to
+ *
+ * toText once trimmed whole paragraphs while planEdits trimmed lines. The two
+ * differ when a paragraph at the edge holds a break of its own (a page break
+ * after the last claim), and then exporting an untouched document changed it.
+ */
+export function bufferLines(paras: { text: string }[]): BufferLines {
+  const all: string[] = [];
+  const owners: number[] = [];
+  paras.forEach((p, pi) => {
+    for (const line of p.text.split('\n')) {
+      all.push(line);
+      owners.push(pi);
+    }
+  });
+  const { head, tail } = blankEdges(all);
+  const end = all.length - tail;
+  const lines = all.slice(head, end);
+  const owner = owners.slice(head, end);
+  return {
+    lines,
+    owner,
+    before: all.slice(0, head).filter((_, i) => owners[i] === owner[0]),
+    after: all.slice(end).filter((_, i) => owners[end + i] === owner[owner.length - 1]),
+  };
 }

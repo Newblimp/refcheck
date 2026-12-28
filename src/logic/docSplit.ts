@@ -11,7 +11,7 @@
 //   Claims      = after a claims heading       → next signList/abstract heading
 
 import { SECTION_KINDS, matchHeading } from './headings.ts';
-import { trimBlankEdges } from './blankEdges.ts';
+import { bufferLines } from './blankEdges.ts';
 import { CLAIM_NUM_PREFIX_RE } from './constants.ts';
 import type { HeadingMatch, SectionKind } from './headings.ts';
 import type { Lang } from './constants.ts';
@@ -122,17 +122,16 @@ function applyClaimNumbering(paras: Para[]): {
     counters.set(key, n);
     synthesized++;
     const prefix = `${n}. `;
-    return { ...p, text: prefix + p.text, src: { ...p.src, synthesizedPrefix: prefix } };
+    // In front of the text, not of a page break the claim opens with, where the
+    // number would stand on a line of its own.
+    const text = p.text.replace(/^(?:\s*\n)?/, (breaks) => breaks + prefix);
+    return { ...p, text, src: { ...p.src, synthesizedPrefix: prefix } };
   });
   return { paras: out, synthesized, unusual };
 }
 
-/** Join paragraphs into buffer text, trimming leading/trailing blank lines.
- *  The trimming rule is shared with docx/write.planEdits, which has to rebuild
- *  this exact line array to diff against. */
-function toText(paras: Para[]): string {
-  return trimBlankEdges(paras.map((p) => p.text)).join('\n');
-}
+/** Join paragraphs into buffer text, trimming leading/trailing blank lines. */
+const toText = (paras: Para[]): string => bufferLines(paras).lines.join('\n');
 
 /** Do two paragraph runs cover any of the same bytes of document.xml? */
 const intersects = (a: Para[], b: Para[]): boolean =>

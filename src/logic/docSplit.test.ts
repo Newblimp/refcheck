@@ -64,6 +64,14 @@ describe('splitPatentDoc — auto-numbered claims', () => {
     expect(r.claims).toBe('1. A device (10).');
     expect(r.detected.synthesizedClaimNumbers).toBe(0);
   });
+  it('puts the number in front of the text, not of a page break the claim opens with', () => {
+    const body =
+      para('Claims', { style: 'Heading1' }) +
+      para('first', { num: true }) +
+      '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>' +
+      '<w:r><w:br w:type="page"/></w:r><w:r><w:t>second</w:t></w:r></w:p>';
+    expect(split(body).claims).toBe('1. first\n\n2. second');
+  });
   it('flags multi-level numbering instead of guessing at it', () => {
     const body =
       para('Claims', { style: 'Heading1' }) +
@@ -133,6 +141,16 @@ describe('splitPatentDoc — boundary precision', () => {
   it('trims blank paragraphs from the edges of each buffer', () => {
     const body =
       para('CLAIMS', { style: 'Heading1' }) + '<w:p/>' + para('1. A device (10).') + '<w:p/>';
+    expect(split(body).claims).toBe('1. A device (10).');
+  });
+});
+
+describe('breaks at the edge of a section', () => {
+  it('trims a page break off the last claim, as it trims a blank paragraph', () => {
+    const body =
+      para('Claims', { style: 'Heading1' }) +
+      '<w:p><w:r><w:t>1. A device (10).</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>' +
+      para('Abstract', { style: 'Heading1' });
     expect(split(body).claims).toBe('1. A device (10).');
   });
 });

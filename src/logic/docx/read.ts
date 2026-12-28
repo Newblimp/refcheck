@@ -53,6 +53,8 @@ export interface Para {
   bold: boolean;
   /** Sits inside a `<w:tbl>` (one paragraph per cell). */
   inTable: boolean;
+  /** The last paragraph of a table cell, which the file cannot do without. */
+  endsCell: boolean;
   src: ParaSrc;
 }
 
@@ -158,6 +160,11 @@ export function docxXmlToParagraphs(xml: string): Para[] {
         if (isClose) tblDepth = Math.max(0, tblDepth - 1);
         else if (!isSelf) tblDepth++;
         break;
+      case 'w:tc': {
+        const last = paras[paras.length - 1];
+        if (isClose && last) last.endsCell = true;
+        break;
+      }
       case 'w:p': {
         if (isSelf) {
           // <w:p/> — an empty paragraph still occupies a line
@@ -322,7 +329,7 @@ function makePara(
   src: ParaSrc,
   inTable = false
 ): Para {
-  return { text, style, numbered, numId, ilvl, bold, inTable, src };
+  return { text, style, numbered, numId, ilvl, bold, inTable, endsCell: false, src };
 }
 
 /** True for the Office Open XML magic bytes (a ZIP local file header). */

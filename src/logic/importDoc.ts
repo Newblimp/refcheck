@@ -11,7 +11,7 @@ import { detectLang } from './detectLang.ts';
 import { fileKind } from './fileKind.ts';
 import type { NewSection, WriteBuffer } from './docx/write.ts';
 import type { PatentDoc } from './docx/read.ts';
-import type { SectionDiff } from './docx/verify.ts';
+import type { Renumbered, SectionDiff } from './docx/verify.ts';
 import type { RefListRefusal, SplitResult } from './docSplit.ts';
 import type { LangSource } from './detectLang.ts';
 import type { Lang } from './constants.ts';
@@ -44,7 +44,10 @@ export interface ExportResult {
   mode: ExportMode;
   verified: boolean;
   diffs: SectionDiff[];
+  /** See VerifyResult.error. */
   verifyError?: string;
+  /** Word will show a claim under another number than the buffer does. */
+  renumbered?: Renumbered;
   refList: RefListStatus;
 }
 
@@ -95,20 +98,25 @@ export function exportPatentDoc(
     // and planEdits would produce no splices for it anyway.
     const unchanged = refList === imported.split.signList;
     if (can.ok && !unchanged) write.push({ paras: imported.split.signListParas, text: refList });
-    // Verify the bytes we are actually handing over, list included — so the
-    // check covers the third buffer rather than the two it used to.
     const bytes = writeDocx(imported.doc, write);
-    const check = verifyExport(bytes, buffers);
+    const check = verifyExport(
+      bytes,
+      { ...buffers, refList: can.ok ? refList : undefined },
+      imported
+    );
     // `!can.ok` narrows the union to the refusing member, which carries the
     // reason. (This was an `'reason' in can` check under JSDoc, where a boolean
     // discriminant did not narrow reliably; TypeScript handles it directly.)
-    const refListStatus: RefListStatus = !can.ok ? can.reason : unchanged ? 'unchanged' : 'written';
+    // An untouched list comes first: a source that has none, or has it in a
+    // table, is no news to someone who never edited it.
+    const refListStatus: RefListStatus = unchanged ? 'unchanged' : can.ok ? 'written' : can.reason;
     return {
       bytes,
       mode: 'roundTrip',
       verified: check.ok,
       diffs: check.diffs,
       verifyError: check.error,
+      renumbered: check.renumbered,
       refList: refListStatus,
     };
   }

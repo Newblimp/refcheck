@@ -114,6 +114,67 @@ describe('verifyExport — catches what it should', () => {
     expect(r.diffs[0].expected).toBe('Something else entirely.');
   });
 
+  // What each file below says is not what the buffers say (or, further down, not
+  // what the source said), as if the writer had got it wrong.
+  const H = (t: string) => para(t, { style: 'Heading1' });
+  const item = (t: string) => para(t, { num: true });
+  const doc = (...claims: string[]) =>
+    H('DETAILED DESCRIPTION') + para('The device 10.') + H('CLAIMS') + claims.join('');
+  const against = (body: string, claims: string) =>
+    verifyExport(makeDocx(body), { description: 'The device 10.', claims });
+
+  it('a line that has become a claim, although the numbers are Word’s', () => {
+    const r = against(
+      doc(item('A device (10) having'), item('a cover (12).')),
+      '1. A device (10) having\na cover (12).'
+    );
+    expect(r.diffs).toEqual([
+      { section: 'claims', line: 2, expected: 'a cover (12).', actual: '2. a cover (12).' },
+    ]);
+  });
+
+  it('a claim that has become an ordinary line', () => {
+    const r = against(doc(item('A (10).'), para('B (10).')), '1. A (10).\n2. B (10).');
+    expect(r.diffs[0]).toMatchObject({ line: 2, expected: '2. B (10).', actual: 'B (10).' });
+  });
+
+  it('a claim that Word will show under another number, which is no fault', () => {
+    const r = against(doc(item('A (10).'), item('B (10).')), '1. A (10).\n3. B (10).');
+    expect(r).toMatchObject({ ok: true, diffs: [], renumbered: { typed: 3, word: 2 } });
+  });
+
+  it('a reference list that was written wrongly, and only one that was written', () => {
+    const { split } = load(DE_BODY);
+    const buffers = { description: split.description, claims: split.claims };
+    const r = verifyExport(makeDocx(DE_BODY), { ...buffers, refList: '10 Vorrichtung\n14 Deckel' });
+    expect(r.diffs).toEqual([
+      { section: 'signList', line: 2, expected: '14 Deckel', actual: '12 Gehäuse' },
+    ]);
+    expect(verifyExport(makeDocx(DE_BODY), buffers).ok).toBe(true);
+  });
+
+  it.each([
+    [
+      'a paragraph nobody edited',
+      EN_BODY.replace(
+        '<w:p><w:r><w:t xml:space="preserve">The housing',
+        '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">The housing'
+      ),
+    ],
+    ['a heading', EN_BODY.replace('Heading1', 'Heading2')],
+    [
+      'something outside the sections',
+      EN_BODY.replace('A device 10 is disclosed', 'Nothing is disclosed'),
+    ],
+  ])('a change to %s', (_, body) => {
+    expect(body).not.toBe(EN_BODY);
+    const source = load(EN_BODY);
+    const { description, claims } = source.split;
+    expect(verifyExport(makeDocx(EN_BODY), { description, claims }, source).ok).toBe(true);
+    const r = verifyExport(makeDocx(body), { description, claims }, source);
+    expect(r).toEqual({ ok: false, diffs: [], error: 'touched' });
+  });
+
   it('reports an unreadable file rather than passing it as fine', () => {
     const r = verifyExport(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]), {
       description: '',

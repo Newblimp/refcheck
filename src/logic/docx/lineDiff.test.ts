@@ -21,6 +21,18 @@ describe('alignLines', () => {
     expect(map).toEqual([0, 1]);
     expect(tail).toEqual(['c']);
   });
+  it('reports lines added above the first one as head, not as tail', () => {
+    const { map, head, tail } = alignLines(['a', 'b'], ['NEW', 'a', 'b']);
+    expect(map).toEqual([1, 2]);
+    expect(head).toEqual(['NEW']);
+    expect(tail).toEqual([]);
+  });
+  it('pairs lines by the key it is given', () => {
+    const key = (l: string) => l.slice(1);
+    const { map, insertAfter } = alignLines(['1a', '2b', '3c'], ['1a', '2NEW', '3b', '4c'], key);
+    expect(map).toEqual([0, 2, 3]);
+    expect(insertAfter.get(0)).toEqual(['2NEW']);
+  });
   it('attaches an inserted middle line to the preceding line', () => {
     const { insertAfter } = alignLines(['a', 'b'], ['a', 'NEW', 'b']);
     expect([...insertAfter.values()].flat()).toContain('NEW');

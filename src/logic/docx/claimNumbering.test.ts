@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest';
 import {
   NUMPR_RE,
   isClaimLine,
+  claimKey,
   stripAutoNumber,
   claimListTemplate,
   conformClaim,
@@ -26,6 +27,7 @@ const p = (over: ParaOver = {}): Para => ({
   ilvl: 0,
   bold: false,
   inTable: false,
+  endsCell: false,
   ...(over as ParaBase),
   src: {
     xmlStart: 0,
@@ -55,6 +57,7 @@ describe('isClaimLine', () => {
     ['What is claimed is:', false],
     ['I. A method step.', false], // a Roman step is not a claim number
     ['12345. too many digits', false],
+    ['2.5 mm or more.', false], // a quantity
   ])('%s → %s', (line, want) => {
     expect(isClaimLine(line)).toBe(want);
   });
@@ -78,6 +81,9 @@ describe('claimListTemplate', () => {
   });
   it('returns null when the numbers are typed into the text', () => {
     expect(claimListTemplate([p({ text: '1. A device.' })])).toBeNull();
+  });
+  it('goes by the first claim: a list inside a typed claim is not the claims’', () => {
+    expect(claimListTemplate([p({ text: '1. A device having:' }), listItem()])).toBeNull();
   });
   it('ignores multi-level numbering, which docSplit refuses to guess at', () => {
     const deep = listItem({ ilvl: 1, src: { synthesizedPrefix: '' } });
@@ -111,11 +117,41 @@ describe('conformClaim', () => {
     expect(para.src.synthesizedPrefix).toBe('');
   });
 
+  it('un-lists a paragraph whose line shows no number', () => {
+    // Half of a claim split over two lines. Left in the list, Word would count
+    // it as a claim and shift all the ones below.
+    const { para, text } = conformClaim(listItem(), 'a housing (12).', tpl);
+    expect(text).toBe('a housing (12).');
+    expect(para.src.pPrXml).not.toContain('<w:numPr>');
+  });
+
+  it('leaves a claim that is in the list already with its own properties', () => {
+    const own = listItem({ src: { pPrXml: `<w:pPr>${NUMPR}<w:jc w:val="both"/></w:pPr>` } });
+    const { para, text } = conformClaim(own, '4. A device (10).', tpl);
+    expect(para).toBe(own);
+    expect(text).toBe('A device (10).');
+  });
+
+  it('keeps a numbered step inside a typed claim a step', () => {
+    const step = listItem();
+    expect(conformClaim(step, '1. mixing (10);', null)).toEqual({
+      para: step,
+      text: 'mixing (10);',
+    });
+  });
+
   it('leaves multi-level numbering exactly as it found it', () => {
     const deep = p({ numbered: true, ilvl: 1, src: { pPrXml: `<w:pPr>${NUMPR}</w:pPr>` } });
     const { para, text } = conformClaim(deep, '1.1. A device.', tpl);
     expect(para).toBe(deep);
     expect(text).toBe('1.1. A device.');
+  });
+});
+
+describe('claimKey', () => {
+  it('is the same for a claim under any number, and tells claims from other lines', () => {
+    expect(claimKey('2. A device.')).toBe(claimKey('3. A device.'));
+    expect(claimKey('A device.')).not.toBe(claimKey('3. A device.'));
   });
 });
 

@@ -330,3 +330,122 @@ describe('exportPatentDoc verification', () => {
     expect(res).toMatchObject({ mode: 'fresh', verified: true, diffs: [] });
   });
 });
+
+// Each of these came out of the export as a different claim set, or without the
+// formatting of a paragraph nobody touched — and passed verification.
+describe('claims come out as the buffer has them', () => {
+  const list = (id = 1) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr>`;
+  const p = (text: string, pPr = '', rPr = '') =>
+    `<w:p>${pPr && `<w:pPr>${pPr}</w:pPr>`}<w:r>${rPr && `<w:rPr>${rPr}</w:rPr>`}<w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  const section = (...claims: string[]) =>
+    DESC(para('The device 10.')) + para('CLAIMS', { style: 'Heading1' }) + claims.join('');
+
+  /** Edit the claims of a document, export it, and hand back what the file holds. */
+  const edit = (body: string, change: (claims: string) => string) => {
+    const imported = importPatentDoc(makeDocx(body));
+    const { description, claims } = imported.split;
+    const out = exportPatentDoc(imported, { description, claims: change(claims) });
+    return { out, xml: documentXmlOf(out.bytes), again: importPatentDoc(out.bytes).split.claims };
+  };
+
+  it('does not read "2.5 mm" as claim 2 and export "5 mm"', () => {
+    const { xml, again } = edit(
+      section(
+        p('A sheet (10) of a thickness of', list()),
+        p('2.5 mm or more.'),
+        p('B (10).', list())
+      ),
+      (c) => c.replace('A sheet', 'A plate')
+    );
+    expect(xml).toContain('2.5 mm or more.');
+    expect(again).toBe('1. A plate (10) of a thickness of\n2.5 mm or more.\n2. B (10).');
+  });
+
+  it('does not make a claim of the second half of one', () => {
+    const { out, again } = edit(
+      section(
+        p('A device (10) comprising a housing (12).', list()),
+        p('A device (10) of claim 1.', list())
+      ),
+      (c) => c.replace('comprising a', 'comprising\na')
+    );
+    expect(again).toBe(
+      '1. A device (10) comprising\na housing (12).\n2. A device (10) of claim 1.'
+    );
+    expect(out.verified).toBe(true);
+  });
+
+  it('keeps typed claims typed when one of them holds a list', () => {
+    const claims = [p('1. A device (10) having:'), p('a housing (12);', list(7)), p('2. B (10).')];
+    const { xml } = edit(section(...claims), (c) => c.replace('A device', 'An apparatus'));
+    expect(xml).toContain(p('1. An apparatus (10) having:'));
+    expect(xml).toContain(claims[1]);
+    expect(xml).toContain(claims[2]);
+  });
+
+  it('leaves the claims nobody edited alone, whatever the first one looks like', () => {
+    const second = p('B (10) of claim 1.', `${list()}<w:jc w:val="both"/>`, '<w:i/>');
+    const { xml } = edit(section(p('A (10).', list()), second), (c) =>
+      c.replace('A (10)', 'A (11)')
+    );
+    expect(xml).toContain(second);
+  });
+
+  it('keeps every claim in its own paragraph when one is inserted and the rest renumbered', () => {
+    const [one, two, three] = ['One', 'Two', 'Three'].map((t, i) =>
+      p(`${t} (10).`, `${list()}<w:ind w:left="${i}"/>`, '<w:i/>')
+    );
+    const { xml, again } = edit(
+      section(one, two, three),
+      () => '1. One (10).\n2. New (10).\n3. Two (10).\n4. Three (10).'
+    );
+    for (const old of [one, two, three]) expect(xml).toContain(old);
+    expect(again).toBe('1. One (10).\n2. New (10).\n3. Two (10).\n4. Three (10).');
+  });
+
+  it('puts a new first claim first', () => {
+    const { xml, again, out } = edit(
+      section(p('1. A (10).'), p('2. B (10).')),
+      (c) => `0. N (9).\n${c}`
+    );
+    expect(again).toBe('0. N (9).\n1. A (10).\n2. B (10).');
+    expect(xmlFault(xml)).toBe('');
+    expect(out.verified).toBe(true);
+  });
+});
+
+describe('what the buffer does not show', () => {
+  const BREAK = '<w:r><w:br w:type="page"/></w:r>';
+  const body =
+    DESC(para('The device 10.'), para('The cover 12.')) +
+    para('CLAIMS', { style: 'Heading1' }) +
+    `<w:p><w:r><w:t>1. A device (10).</w:t></w:r>${BREAK}</w:p>` +
+    para('ABSTRACT', { style: 'Heading1' });
+
+  it('leaves a page break after the last claim where it is', () => {
+    const imported = importPatentDoc(makeDocx(body));
+    const { description, claims } = imported.split;
+    const same = exportPatentDoc(imported, { description, claims });
+    expect(documentXmlOf(same.bytes)).toBe(imported.doc.documentXml);
+    const other = exportPatentDoc(imported, {
+      description: description.replace('10', '11'),
+      claims,
+    });
+    expect(documentXmlOf(other.bytes)).toContain(`1. A device (10).</w:t></w:r>${BREAK}</w:p>`);
+  });
+
+  it('empties a table cell instead of removing the paragraph it cannot do without', () => {
+    const cell = (...t: string[]) => `<w:tc>${t.map((x) => para(x)).join('')}</w:tc>`;
+    const table = `<w:tbl><w:tr>${cell('Part', 'No.')}${cell('Steel')}</w:tr></w:tbl>`;
+    const imported = importPatentDoc(makeDocx(DESC(para('The device 10.'), table, para('End.'))));
+    const out = exportPatentDoc(imported, {
+      description: 'The device 10.\nNo.\nEnd.', // 'Part' and 'Steel' deleted
+      claims: '',
+    });
+    const cells = documentXmlOf(out.bytes).match(/<w:tc>.*?<\/w:tc>/g) ?? [];
+    expect(cells.map((c) => c.split('</w:p>').length - 1)).toEqual([1, 1]);
+    expect(cells[1]).not.toContain('Steel');
+    // The empty cell reads as a blank line the buffer does not have.
+    expect(out).toMatchObject({ verified: true, diffs: [] });
+  });
+});

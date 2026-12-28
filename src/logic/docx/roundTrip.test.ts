@@ -1,0 +1,108 @@
+// Random edits to random documents, exported and read back. The other export
+// tests each pin one case somebody thought of; this one is here for the rest. It
+// judges the result on its own terms rather than by asking verify.ts, and then
+// checks that verify.ts comes to the same conclusion.
+import { describe, it, expect } from 'vitest';
+import { importPatentDoc, exportPatentDoc } from '../importDoc.ts';
+import { documentXmlOf } from './write.ts';
+import { makeDocx, para, xmlFault } from './fixture.ts';
+
+/** A seeded generator, so a failure is the same failure on the next run. */
+const random = (seed: number) => () =>
+  (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+
+const H = (text: string) => para(text, { style: 'Heading1' });
+const PAGE_BREAK = '<w:r><w:br w:type="page"/></w:r>';
+const table = (cells: string[]) =>
+  `<w:tbl><w:tr>${cells.map((c) => `<w:tc>${c}</w:tc>`).join('')}</w:tr></w:tbl>`;
+
+type Kind = 'prose' | 'typed' | 'list';
+
+/** The lines as the user sees them, claim numbers left out of the comparison. */
+const shown = (text: string, kind: Kind): string[] =>
+  text
+    .split('\n')
+    .map((l) => (kind === 'list' ? l.replace(/^\d+\. /, '# ') : l))
+    .filter((l) => l.trim());
+
+function run(kind: Kind, seed: number) {
+  const rnd = random(seed);
+  const below = (n: number) => Math.floor(rnd() * n);
+
+  const source: string[] = [];
+  const n = 2 + below(6);
+  for (let i = 0; i < n; i++) {
+    const text = `Paragraph ${i} with sign ${below(50)}.`;
+    // Each has formatting of its own, which only a paragraph left alone keeps.
+    const own = `<w:pPr>${kind === 'list' ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}<w:ind w:left="${i}"/></w:pPr>`;
+    const run = `<w:r><w:t>${kind === 'typed' ? `${i + 1}. ` : ''}Para</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>${text.slice(4)}</w:t></w:r>`;
+    const at = rnd();
+    if (kind === 'prose' && at < 0.2)
+      source.push(table([para(`Cell ${i}a`), para(`Cell ${i}b`) + para(`Cell ${i}c`)]));
+    else if (at < 0.3) source.push('<w:p/>');
+    // A page break at either end of the section, where the buffer does not show it.
+    source.push(
+      `<w:p>${own}${i === 0 && at > 0.7 ? PAGE_BREAK : ''}${run}${i === n - 1 ? PAGE_BREAK : ''}</w:p>`
+    );
+  }
+  const claims = kind !== 'prose';
+  const body =
+    H('Detailed Description') +
+    (claims ? para('The device 10.') + H('Claims') : '') +
+    source.join('') +
+    H('Abstract') +
+    para('A device.');
+
+  const imported = importPatentDoc(makeDocx(body));
+  const { description, claims: claimsText } = imported.split;
+  const lines = (claims ? claimsText : description).split('\n');
+  const edited = new Set<string>();
+  for (let e = below(4); e > 0; e--) {
+    const at = below(lines.length);
+    const op = below(claims ? 4 : 3);
+    if (op === 0) lines.splice(at, 0, `New text ${e} (3).`);
+    else if (op === 1 && lines.length > 1) edited.add(lines.splice(at, 1)[0] ?? '');
+    else if (op === 2 && lines[at]?.trim()) {
+      edited.add(lines[at]);
+      lines[at] += ' Edited.';
+    } else if (op === 3) lines.splice(at, 0, `9. A new claim ${e} (4).`);
+  }
+  // Renumbering is what a drafter does next, and changes every line below.
+  let no = 0;
+  const text = claims
+    ? lines.map((l) => (/^\d+\. /.test(l) ? l.replace(/^\d+/, String(++no)) : l)).join('\n')
+    : lines.join('\n');
+
+  const out = exportPatentDoc(imported, {
+    description: claims ? description : text,
+    claims: claims ? text : '',
+    refList: '',
+  });
+  const again = importPatentDoc(out.bytes).split;
+  return { imported, out, text, again: claims ? again.claims : again.description, edited };
+}
+
+describe('random edits survive the round trip', () => {
+  it.each(['prose', 'typed', 'list'] as const)('%s', (kind) => {
+    for (let seed = 1; seed <= 150; seed++) {
+      const { imported, out, text, again, edited } = run(kind, seed);
+      const xml = documentXmlOf(out.bytes);
+      const where = `${kind}, seed ${seed}`;
+      expect(shown(again, kind), where).toEqual(shown(text, kind));
+      expect(xmlFault(xml), where).toBe('');
+      expect(xml, where).not.toContain('<w:tc></w:tc>');
+      // What nobody edited is still there to the byte. A typed number is text,
+      // so renumbering a typed claim is an edit.
+      const source = imported.split[kind === 'prose' ? 'descParas' : 'claimsParas'];
+      const now = text.split('\n');
+      for (const p of source) {
+        const line = p.text.trim();
+        if (!line || edited.has(line) || (kind === 'typed' && !now.includes(line))) continue;
+        expect(xml, where).toContain(imported.doc.documentXml.slice(p.src.xmlStart, p.src.xmlEnd));
+      }
+      // ...and the check that runs in the app agrees, without crying wolf.
+      expect(out, where).toMatchObject({ verified: true, diffs: [] });
+      expect(out.renumbered, where).toBeUndefined();
+    }
+  });
+});

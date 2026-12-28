@@ -10,11 +10,17 @@ import type { Lang } from './logic/constants.ts';
 
 /** What `expDiffAt` needs to know about a failed export verification. */
 export interface ExportDiffSummary {
-  section: 'description' | 'claims';
+  section: 'description' | 'claims' | 'signList';
   /** 1-based line number within that section. */
   line: number;
   expected: string;
   actual: string;
+}
+
+/** What `expRenumbered` needs: a claim's number in the buffer and in Word. */
+export interface RenumberedClaim {
+  typed: number;
+  word: number;
 }
 
 const en = {
@@ -140,7 +146,10 @@ const en = {
   expErrUnverified:
     'The exported file was downloaded, but reading it back did not reproduce your text exactly. Please check it before filing.',
   expDiffAt: (d: ExportDiffSummary) =>
-    `${d.section === 'claims' ? 'Claims' : 'Description'} line ${d.line}: expected “${d.expected}”, file has “${d.actual}”`,
+    `${d.section === 'claims' ? 'Claims' : d.section === 'signList' ? 'Reference list' : 'Description'} line ${d.line}: expected “${d.expected}”, file has “${d.actual}”`,
+  expTouched: 'Something you did not edit was changed as well.',
+  expRenumbered: (r: RenumberedClaim) =>
+    `Exported — but Word numbers these claims itself: your claim ${r.typed} is claim ${r.word} there. Please check the references to it.`,
   storageFull:
     'This text is too large to save in the browser — it will not survive a refresh. Export to .docx to keep it.',
   dismiss: 'Dismiss',
@@ -307,7 +316,10 @@ const de: Strings = {
   expErrUnverified:
     'Die Datei wurde heruntergeladen, beim erneuten Einlesen ergab sich jedoch nicht exakt Ihr Text. Bitte vor der Einreichung prüfen.',
   expDiffAt: (d) =>
-    `${d.section === 'claims' ? 'Ansprüche' : 'Beschreibung'}, Zeile ${d.line}: erwartet „${d.expected}“, Datei enthält „${d.actual}“`,
+    `${d.section === 'claims' ? 'Ansprüche' : d.section === 'signList' ? 'Bezugszeichenliste' : 'Beschreibung'}, Zeile ${d.line}: erwartet „${d.expected}“, Datei enthält „${d.actual}“`,
+  expTouched: 'Dabei wurde auch etwas geändert, das Sie nicht bearbeitet haben.',
+  expRenumbered: (r) =>
+    `Exportiert — Word nummeriert diese Ansprüche jedoch selbst: Ihr Anspruch ${r.typed} ist dort Anspruch ${r.word}. Bitte die Rückbezüge darauf prüfen.`,
   storageFull:
     'Dieser Text ist zu groß zum Speichern im Browser — er überlebt keinen Neuladen. Zum Sichern als .docx exportieren.',
   dismiss: 'Schließen',

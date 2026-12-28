@@ -87,6 +87,14 @@ describe('docxXmlToParagraphs', () => {
     expect(p.src.pPrXml).toContain('w:pStyle');
     expect(p.src.rPrXml).toBe('<w:rPr><w:i/></w:rPr>');
   });
+  it('marks the paragraph that closes a table cell, which cannot be removed', () => {
+    const cell = (...t: string[]) => `<w:tc>${t.map((x) => para(x)).join('')}</w:tc>`;
+    const xml = documentXml(
+      `${para('before')}<w:tbl><w:tr>${cell('a', 'b')}${cell('c')}</w:tr></w:tbl>${para('after')}`
+    );
+    const closing = docxXmlToParagraphs(xml).filter((p) => p.endsCell);
+    expect(closing.map((p) => p.text)).toEqual(['b', 'c']);
+  });
   it('is safe to run repeatedly (module-level regex lastIndex reset)', () => {
     const xml = para('a') + para('b');
     expect(texts(xml)).toEqual(texts(xml));

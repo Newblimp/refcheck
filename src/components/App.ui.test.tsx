@@ -251,6 +251,55 @@ describe('App (interactive)', () => {
     expect(await screen.findByText(/Ansprüche, Zeile 1/)).toBeInTheDocument();
   });
 
+  describe('what an export says, and when it stops saying it', () => {
+    const H = (t: string) => para(t, { style: 'Heading1' });
+    const drop = (body: string, name?: string) =>
+      fireEvent.drop(window, { dataTransfer: { types: ['Files'], files: [docxFile(body, name)] } });
+    const exportNow = async () => {
+      globalThis.__lastExportedBlob = undefined;
+      fireEvent.click(screen.getByText('Export .docx'));
+      await waitFor(() => expect(globalThis.__lastExportedBlob).toBeTruthy());
+    };
+    const list = H('Claims') + para('A device (10).', { num: true });
+    const doc = H('Detailed Description') + para('The device 10.');
+
+    it('is silent about a reference list the file never had', async () => {
+      const { container } = render(<App />);
+      drop(doc);
+      await waitFor(() => expect(editor().value).toContain('The device 10.'));
+      await exportNow();
+      expect(q(container, '.imp-banner').textContent).not.toMatch(/reference list/);
+    });
+
+    it('names the claim Word will number differently, until that is put right', async () => {
+      const { container } = render(<App />);
+      drop(doc + list);
+      await waitFor(() => expect(editor().value).toContain('The device 10.'));
+      fireEvent.click(screen.getByText('Claims'));
+      typeInto('1. A device (10).\n3. A device (10) according to claim 1.');
+      await exportNow();
+      expect(await screen.findByText(/your claim 3 is claim 2 there/)).toBeInTheDocument();
+      typeInto('1. A device (10).\n2. A device (10) according to claim 1.');
+      await exportNow();
+      await waitFor(() => expect(maybe(container, '.imp-banner')).toBeNull());
+    });
+
+    it('goes back to writing into the first file when a second import is undone', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      render(<App />);
+      drop(doc, 'first.docx');
+      await waitFor(() => expect(editor().value).toContain('The device 10.'));
+      drop(H('Detailed Description') + para('The cover 12.'), 'second.docx');
+      await waitFor(() => expect(editor().value).toContain('The cover 12.'));
+      fireEvent.click(await screen.findByText(/Undo/));
+      await waitFor(() => expect(editor().value).toContain('The device 10.'));
+      // "Export .docx (new file)" is what the button says without a source.
+      await exportNow();
+      const out = new Uint8Array(await must(globalThis.__lastExportedBlob).arrayBuffer());
+      expect(readDocx(out).paragraphs[0]?.text).toBe('Detailed Description');
+    });
+  });
+
   it('reports a clear error for a legacy .doc instead of importing garbage', async () => {
     render(<App />);
     const file = new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], 'old.doc');
