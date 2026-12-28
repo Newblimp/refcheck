@@ -8,13 +8,14 @@
 // to DO about each of those (rewrite a paragraph, clone one, delete one) is the
 // writer's job, not this module's.
 
-import { bestPairs, commonPairs } from './pairs.ts';
+import { bestChain, commonPairs } from './pairs.ts';
+import type { Candidate } from './pairs.ts';
 
 // Two lines sharing less than this many percent of their words are not the same
 // line edited, but one put in the place of the other.
 const MIN_SIMILAR = 50;
 // How many pairs of lines are compared word by word, at most.
-const MAX_COMPARED = 60_000;
+const MAX_COMPARED = 400_000;
 
 /** The words of a line with the characters each accounts for. */
 interface Bag {
@@ -47,17 +48,22 @@ function similarity(a: Bag, b: Bag): number {
 function similarPairs(a: string[], b: string[]): [number, number][] {
   const n = a.length,
     m = b.length;
-  // Lines are only compared near where they would stand if nothing had moved.
-  const near = Math.min(Math.abs(n - m) + 5, Math.floor(MAX_COMPARED / (2 * n || 1)));
+  // In a long block, lines are only compared near where they would stand if as much
+  // had been added in front of them as behind.
+  const near = Math.floor(MAX_COMPARED / (2 * n || 1));
   const as = a.map(bag),
     bs = b.map(bag);
-  return bestPairs(n, m, (i, j) => {
-    const x = as[i],
-      y = bs[j];
-    if (Math.abs(i - j) > near || !x?.total || !y?.total) return 0;
-    const s = similarity(x, y);
-    return s >= MIN_SIMILAR ? s : 0;
+  const candidates: Candidate[] = [];
+  as.forEach((x, i) => {
+    if (!x.total) return;
+    const middle = Math.round((i * m) / n);
+    for (let j = Math.max(0, middle - near); j < Math.min(m, middle + near + 1); j++) {
+      const y = bs[j];
+      const weight = y?.total ? similarity(x, y) : 0;
+      if (weight >= MIN_SIMILAR) candidates.push({ i, j, weight });
+    }
   });
+  return bestChain(candidates, m);
 }
 
 /** Which imported line became which edited line. */

@@ -55,8 +55,8 @@ describe('alignLines', () => {
 });
 
 describe('alignLines size bail-out', () => {
-  // Past MAX_LCS_CELLS the diff falls back to positional pairing rather than
-  // allocating a multi-megabyte table. That degraded path had never run.
+  // Past MAX_CELLS the diff works from the lines that occur once rather than
+  // allocating a multi-megabyte table (see pairs.ts).
   // NB the edits must be scattered. alignLines trims the common head and tail
   // before measuring, so a single changed line leaves a 1x1 middle and takes the
   // ordinary LCS path however long the documents are.
@@ -69,7 +69,6 @@ describe('alignLines size bail-out', () => {
     const [a, b] = scattered(2100);
     const { map } = alignLines(a, b);
     expect(map).toHaveLength(a.length);
-    // Positional pairing: index i maps to index i.
     expect(map[0]).toBe(0);
     expect(map[1]).toBe(1);
     expect(map[a.length - 1]).toBe(a.length - 1);
@@ -89,5 +88,25 @@ describe('alignLines size bail-out', () => {
     const t0 = performance.now();
     alignLines(a, b);
     expect(performance.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe('alignLines on long, heavily edited drafts', () => {
+  // Every line has words of its own, as paragraphs do.
+  const draft = (n: number) =>
+    Array.from({ length: n }, (_, i) => `the part${i} holds a bolt${i} on its side${i % 7} wall`);
+  const added = (k: number) => Array.from({ length: k }, (_, i) => `new${i} text${i} added${i}`);
+  const shifted = (n: number, by: number) => Array.from({ length: n }, (_, i) => i + by);
+
+  it('knows the lines when one is added in front and another at the end changed', () => {
+    const a = draft(3000);
+    const b = [...added(1), ...a.slice(0, -1), `${a[2999]} edited`];
+    expect(alignLines(a, b).map).toEqual(shifted(3000, 1));
+  });
+
+  it('knows them when every one was edited and many were added', () => {
+    const a = draft(1000);
+    const b = [...added(40), ...a.map((l) => l.replace('wall', 'face'))];
+    expect(alignLines(a, b).map).toEqual(shifted(1000, 40));
   });
 });
