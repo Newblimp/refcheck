@@ -17,6 +17,10 @@ export function figureFileKind(name: string, type = ''): 'pdf' | 'image' | null 
   return IMAGE.test(name) || type.startsWith('image/') ? 'image' : null;
 }
 
+/** A document with macros keeps them on export, and Word opens it under no other name. */
+export const wordExt = (name: string | null | undefined): '.docx' | '.docm' =>
+  /\.docm$/i.test(name ?? '') ? '.docm' : '.docx';
+
 /** What kind of file the user handed us. */
 export type FileKind = 'ok' | 'figure' | 'legacyDoc' | 'unsupported';
 

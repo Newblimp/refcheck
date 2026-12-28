@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { wordExt } from '../logic/fileKind.ts';
 import { LogoIcon, SunIcon, MonitorIcon, MoonIcon } from './icons.tsx';
 import type { JSX, Ref } from 'preact';
 import type { Lang, Mode } from '../logic/constants.ts';
@@ -116,7 +117,7 @@ function TopBarImpl({
             onClick={onExport}
             title={imported ? t.expTitleRound : t.expTitleFresh}
           >
-            {imported ? t.expBtn : t.expFresh}
+            {imported ? t.expBtn(wordExt(imported.fileName)) : t.expFresh}
           </button>
         )}
       </div>

@@ -131,7 +131,7 @@ const en = {
   paneShowRef: 'Show the reference list',
   paneHideSigns: 'Hide the reference signs',
   paneShowSigns: 'Show the reference signs',
-  expBtn: 'Export .docx',
+  expBtn: (ext: string) => `Export ${ext}`,
   expFresh: 'Export .docx (new file)',
   expTitleRound:
     'Writes your edits back into the imported file; everything else in it stays as it is',
@@ -302,7 +302,7 @@ const de: Strings = {
   paneShowRef: 'Bezugszeichenliste einblenden',
   paneHideSigns: 'Bezugszeichen ausblenden',
   paneShowSigns: 'Bezugszeichen einblenden',
-  expBtn: '.docx exportieren',
+  expBtn: (ext) => `${ext} exportieren`,
   expFresh: '.docx exportieren (neue Datei)',
   expTitleRound:
     'Schreibt die Änderungen in die importierte Datei zurück; alles Übrige darin bleibt, wie es ist',

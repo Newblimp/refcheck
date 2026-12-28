@@ -296,6 +296,21 @@ describe('App (interactive)', () => {
       expect(await screen.findByText(/1 footnote or comment went with/)).toBeInTheDocument();
     });
 
+    it('gives a file with macros back under the only name Word opens it by', async () => {
+      const names: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement
+      ) {
+        names.push(this.download);
+      });
+      render(<App />);
+      drop(doc, 'draft.docm');
+      await waitFor(() => expect(editor().value).toContain('The device 10.'));
+      fireEvent.click(screen.getByText('Export .docm'));
+      await waitFor(() => expect(names).toEqual(['draft-checked.docm']));
+      expect(must(globalThis.__lastExportedBlob).type).toMatch(/macroenabled/i);
+    });
+
     it('goes back to writing into the first file when a second import is undone', async () => {
       vi.spyOn(window, 'confirm').mockReturnValue(true);
       render(<App />);

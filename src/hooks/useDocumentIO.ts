@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { fileKind } from '../logic/fileKind.ts';
+import { fileKind, wordExt } from '../logic/fileKind.ts';
 import { download } from './download.ts';
 import { useFileDrop } from './useFileDrop.ts';
 import type { ExportResult, ImportResult, RefListStatus } from '../logic/importDoc.ts';
@@ -30,6 +30,11 @@ const loadDocIO = () => import('../logic/importDoc.ts');
 const REF_SKIPPED: Partial<Record<RefListStatus, keyof Strings>> = {
   noSection: 'expRefNoSection',
   table: 'expRefTable',
+};
+
+const MIME = {
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.docm': 'application/vnd.ms-word.document.macroEnabled.12',
 };
 
 /** The three buffers this hook reads and writes. */
@@ -239,11 +244,8 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
     // The summary of an import has no message and stays.
     else setReport((r) => (r?.messageKey ? null : r));
     const base = imported?.fileName ? imported.fileName.replace(/\.docm?x?$/i, '') : 'refcheck';
-    download(
-      bytes,
-      `${base}-checked.docx`,
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    );
+    const ext = wordExt(imported?.fileName);
+    download(bytes, `${base}-checked${ext}`, MIME[ext]);
   }, [imported]);
 
   return {
