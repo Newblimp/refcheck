@@ -18,6 +18,8 @@
 // subset of OOXML we care about is tiny.
 
 import { unzipSync, strFromU8 } from 'fflate';
+import { numberParagraphs, parseNumbering } from './numbering.ts';
+import type { ListItem } from './numbering.ts';
 
 /**
  * One piece of a paragraph's text and the markup that holds it: a `<w:t>`, or an
@@ -59,12 +61,15 @@ export interface ParaSrc {
 export interface Para {
   /** Flattened paragraph text (no trailing newline). */
   text: string;
-  /** Carries <w:numPr> (Word auto-numbering). */
-  numbered: boolean;
-  /** Auto-numbering list id. */
+  /** `w:pStyle`, '' for the default style. */
+  style: string;
+  /** The list and level the paragraph itself names, null where it names none. */
   numId: number | null;
-  /** Auto-numbering level. */
-  ilvl: number;
+  ilvl: number | null;
+  /** What Word numbers it with, if it does. See numbering.ts. */
+  item: ListItem | null;
+  /** Its style alone puts it into a list. */
+  styleListed: boolean;
   /** Sits inside a `<w:tbl>` (one paragraph per cell). */
   inTable: boolean;
   /** The last paragraph of a table cell, which the file cannot do without. */
@@ -74,8 +79,10 @@ export interface Para {
 
 export interface PatentDoc {
   paragraphs: Para[];
-  /** Raw word/document.xml (export splices into it). */
+  /** The raw main part (export splices into it)… */
   documentXml: string;
+  /** …and its name in the file: word/document.xml, as a rule. */
+  part: string;
   /** The original file, for round-trip export. */
   bytes: Uint8Array;
 }
@@ -215,8 +222,8 @@ export function docxXmlToParagraphs(xml: string): Para[] {
         if (!isClose && pPrStart < 0) pPrStart = start;
         if (p && !p.src.pPrXml && (isClose || isSelf)) p.src.pPrXml = xml.slice(pPrStart, end);
         break;
-      case 'w:numPr':
-        if (p && inPPr > 0 && !isClose) p.numbered = true;
+      case 'w:pStyle':
+        if (p && inPPr > 0) p.style = attr(attrs, 'w:val') ?? '';
         break;
       case 'w:numId':
         if (p && inPPr > 0) {
@@ -282,9 +289,11 @@ export function docxXmlToParagraphs(xml: string): Para[] {
 function emptyPara(xmlStart: number, pAttrs: string, inTable: boolean): Para {
   return {
     text: '',
-    numbered: false,
+    style: '',
     numId: null,
-    ilvl: 0,
+    ilvl: null,
+    item: null,
+    styleListed: false,
     inTable,
     endsCell: false,
     src: { xmlStart, xmlEnd: -1, xml: '', pieces: [], pPrXml: '', pAttrs, synthesizedPrefix: '' },
@@ -304,6 +313,27 @@ export class DocxError extends Error {
 }
 
 /**
+ * The part a relationship of `type` points to, as a name in the ZIP.
+ * @param source The part the relationship belongs to, '' for the package itself
+ */
+function related(
+  entries: Record<string, Uint8Array>,
+  source: string,
+  type: string,
+  usual: string
+): string {
+  const cut = source.lastIndexOf('/') + 1;
+  const folder = source.slice(0, cut);
+  const rels = entries[`${folder}_rels/${source.slice(cut)}.rels`];
+  for (const [tag] of (rels ? strFromU8(rels) : '').matchAll(/<Relationship\b[^>]*>/g)) {
+    const target = attr(tag, 'Target');
+    if (attr(tag, 'Type')?.endsWith(`/${type}`) && target)
+      return target.startsWith('/') ? target.slice(1) : folder + target;
+  }
+  return usual;
+}
+
+/**
  * Read a .docx/.docm into the document model.
  * @throws {DocxError} code 'notZip' (legacy .doc / not a Word file) or
  *   'noDocument' (a zip, but not a Word document)
@@ -313,12 +343,21 @@ export function readDocx(buf: ArrayBuffer | Uint8Array): PatentDoc {
   if (!isZip(bytes)) throw new DocxError('notZip');
   let entries: Record<string, Uint8Array>;
   try {
-    entries = unzipSync(bytes, { filter: (f) => f.name === 'word/document.xml' });
+    entries = unzipSync(bytes, { filter: (f) => /\.(?:xml|rels)$/i.test(f.name) });
   } catch {
     throw new DocxError('notZip');
   }
-  const doc = entries['word/document.xml'];
-  if (!doc) throw new DocxError('noDocument');
-  const documentXml = strFromU8(doc);
-  return { paragraphs: docxXmlToParagraphs(documentXml), documentXml, bytes };
+  const text = (name: string): string => strFromU8(entries[name] ?? new Uint8Array());
+  const part = related(entries, '', 'officeDocument', 'word/document.xml');
+  if (!entries[part]) throw new DocxError('noDocument');
+  const documentXml = text(part);
+  const paragraphs = docxXmlToParagraphs(documentXml);
+  numberParagraphs(
+    paragraphs,
+    parseNumbering(
+      text(related(entries, part, 'numbering', 'word/numbering.xml')),
+      text(related(entries, part, 'styles', 'word/styles.xml'))
+    )
+  );
+  return { paragraphs, documentXml, part, bytes };
 }

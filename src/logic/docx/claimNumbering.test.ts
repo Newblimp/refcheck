@@ -21,9 +21,11 @@ type ParaBase = Omit<ParaOver, 'src'>;
 
 const p = (over: ParaOver = {}): Para => ({
   text: '',
-  numbered: false,
+  style: '',
   numId: null,
-  ilvl: 0,
+  ilvl: null,
+  item: null,
+  styleListed: false,
   inTable: false,
   endsCell: false,
   ...(over as ParaBase),
@@ -41,8 +43,7 @@ const p = (over: ParaOver = {}): Para => ({
 
 const listItem = (over: ParaOver = {}): Para =>
   p({
-    numbered: true,
-    numId: 1,
+    item: { list: '1/0', n: 1, label: 'number' },
     ...over,
     src: { pPrXml: `<w:pPr>${NUMPR}</w:pPr>`, synthesizedPrefix: '1. ', ...(over.src ?? {}) },
   });
@@ -84,9 +85,8 @@ describe('claimListTemplate', () => {
   it('goes by the first claim: a list inside a typed claim is not the claims’', () => {
     expect(claimListTemplate([p({ text: '1. A device having:' }), listItem()])).toBeNull();
   });
-  it('ignores multi-level numbering, which docSplit refuses to guess at', () => {
-    const deep = listItem({ ilvl: 1, src: { synthesizedPrefix: '' } });
-    expect(claimListTemplate([deep])).toBeNull();
+  it('takes no list item that is no claim', () => {
+    expect(claimListTemplate([listItem({ src: { synthesizedPrefix: '' } })])).toBeNull();
   });
 });
 
@@ -97,7 +97,7 @@ describe('conformClaim', () => {
     const plain = p({ text: 'Dated: 2026.' });
     const { para, text } = conformClaim(plain, '2. A device (10).', tpl);
     expect(text).toBe('A device (10).');
-    expect(para.numbered).toBe(true);
+    expect(para.item).toBe(tpl.item);
     expect(para.src.pPrXml).toContain('<w:numPr>');
   });
 
@@ -111,7 +111,7 @@ describe('conformClaim', () => {
   it('un-lists a paragraph when the section types its numbers', () => {
     const { para, text } = conformClaim(listItem(), '2. A device (10).', null);
     expect(text).toBe('2. A device (10).'); // the typed number IS the number
-    expect(para.numbered).toBe(false);
+    expect(para.item).toBeNull();
     expect(para.src.pPrXml).not.toContain('<w:numPr>');
     expect(para.src.synthesizedPrefix).toBe('');
   });
@@ -139,11 +139,17 @@ describe('conformClaim', () => {
     });
   });
 
-  it('leaves multi-level numbering exactly as it found it', () => {
-    const deep = p({ numbered: true, ilvl: 1, src: { pPrXml: `<w:pPr>${NUMPR}</w:pPr>` } });
-    const { para, text } = conformClaim(deep, '1.1. A device.', tpl);
-    expect(para).toBe(deep);
-    expect(text).toBe('1.1. A device.');
+  it('takes a number typed over one that is no claim number in its place', () => {
+    // The import showed no number for "1.1." or "a)", so the drafter typed one.
+    const other = listItem({
+      item: { list: '1/1', n: 1, label: 'other' },
+      src: { synthesizedPrefix: '' },
+    });
+    const { para, text } = conformClaim(other, '1. A device.', null);
+    expect(text).toBe('1. A device.');
+    expect(para.src.pPrXml).not.toContain('<w:numPr>');
+    // A line without one leaves the paragraph the list item it is.
+    expect(conformClaim(other, 'a device.', null).para).toBe(other);
   });
 });
 
@@ -156,10 +162,31 @@ describe('claimKey', () => {
 
 describe('unlisted', () => {
   it('removes both the long and the self-closing form', () => {
-    const without = (pPrXml: string) => unlisted(p({ numbered: true, src: { pPrXml } })).src.pPrXml;
+    const without = (pPrXml: string) => unlisted(listItem({ src: { pPrXml } })).src.pPrXml;
     expect(without(`<w:pPr>${NUMPR}<w:ind w:left="720"/></w:pPr>`)).toBe(
       '<w:pPr><w:ind w:left="720"/></w:pPr>'
     );
     expect(without('<w:pPr><w:numPr/></w:pPr>')).toBe('<w:pPr></w:pPr>');
+  });
+  it('says so in so many words when the list comes from the style', () => {
+    const off = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>';
+    const without = (pPrXml: string) =>
+      unlisted(listItem({ styleListed: true, src: { pPrXml } })).src.pPrXml;
+    // In the place the schema has for it.
+    expect(without('<w:pPr><w:pStyle w:val="C"/><w:keepNext/><w:jc w:val="both"/></w:pPr>')).toBe(
+      `<w:pPr><w:pStyle w:val="C"/><w:keepNext/>${off}<w:jc w:val="both"/></w:pPr>`
+    );
+    expect(without(`<w:pPr><w:pStyle w:val="C"/>${NUMPR}</w:pPr>`)).toBe(
+      `<w:pPr><w:pStyle w:val="C"/>${off}</w:pPr>`
+    );
+    expect(without('')).toBe(`<w:pPr>${off}</w:pPr>`);
+  });
+  it('leaves alone what is in no list, and what a tracked change has on record', () => {
+    const plain = p({ src: { pPrXml: '<w:pPr/>' } });
+    expect(unlisted(plain)).toBe(plain);
+    const record = `<w:pPrChange w:id="1"><w:pPr>${NUMPR}</w:pPr></w:pPrChange></w:pPr>`;
+    expect(unlisted(listItem({ src: { pPrXml: `<w:pPr>${NUMPR}${record}` } })).src.pPrXml).toBe(
+      `<w:pPr>${record}`
+    );
   });
 });

@@ -10,12 +10,21 @@
 // check the markup as well as the round trip.
 
 import { describe, it, expect } from 'vitest';
-import { unzipSync } from 'fflate';
+import { strToU8, unzipSync } from 'fflate';
 import { writeDocx, documentXmlOf, planEdits, orderSplices } from './write.ts';
 import { readDocx, DocxError } from './read.ts';
 import { splitPatentDoc } from '../docSplit.ts';
 import { exportPatentDoc, importPatentDoc } from '../importDoc.ts';
-import { para, makeDocx, xmlFault, EN_BODY, DE_BODY } from './fixture.ts';
+import {
+  DE_BODY,
+  EN_BODY,
+  level,
+  list,
+  makeDocx,
+  numberingXml,
+  para,
+  xmlFault,
+} from './fixture.ts';
 
 const load = (body: string) => {
   const doc = readDocx(makeDocx(body));
@@ -447,6 +456,82 @@ describe('what the buffer does not show', () => {
     expect(cells[1]).not.toContain('Steel');
     // The empty cell reads as a blank line the buffer does not have.
     expect(out).toMatchObject({ verified: true, diffs: [] });
+  });
+});
+
+describe('the numbers Word gives', () => {
+  const DOC = DESC(para('The device 10.')) + para('CLAIMS', { style: 'Heading1' });
+  const item = (text: string, numId = 1) => para(text, { num: true, numId });
+  const edit = (
+    claims: string[],
+    change: (claims: string) => string,
+    parts: Record<string, string> = {}
+  ) => {
+    const extra = Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, strToU8(v)]));
+    const imported = importPatentDoc(makeDocx(DOC + claims.join(''), extra));
+    const { description, claims: text } = imported.split;
+    const out = exportPatentDoc(imported, { description, claims: change(text) });
+    const again = importPatentDoc(out.bytes);
+    return { was: text, out, xml: documentXmlOf(out.bytes), again: again.split.claims };
+  };
+
+  it('are read, and taken away again, where only the style gives them', () => {
+    const styles =
+      '<w:styles><w:style w:type="paragraph" w:styleId="Claim"><w:pPr><w:numPr>' +
+      '<w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>';
+    const claim = (text: string) => para(text, { style: 'Claim' });
+    const { was, out, xml, again } = edit(
+      [claim('A device (10) having a housing (12).'), claim('A device (10) of claim 1.')],
+      (c) => c.replace('having a', 'having\na') + '\n3. New (14).',
+      { 'word/styles.xml': styles }
+    );
+    expect(was).toBe('1. A device (10) having a housing (12).\n2. A device (10) of claim 1.');
+    expect(again).toBe(
+      '1. A device (10) having\na housing (12).\n2. A device (10) of claim 1.\n3. New (14).'
+    );
+    // Without a word about it Word would go on numbering the second half.
+    expect(xml).toContain(
+      '<w:pStyle w:val="Claim"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/>'
+    );
+    expect(out).toMatchObject({ verified: true, renumbered: undefined });
+  });
+
+  it('run on across two lists with one definition, so nothing is renumbered', () => {
+    const two =
+      '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>' +
+      '<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>';
+    const { abstract } = list(1, level(0, '%1.'));
+    const { was, out } = edit(
+      [item('A (10).'), item('B (10).', 2)],
+      () => '1. A (10).\n2. New (12).\n3. B (10).',
+      { 'word/numbering.xml': `<w:numbering>${abstract}${two}</w:numbering>` }
+    );
+    expect(was).toBe('1. A (10).\n2. B (10).');
+    expect(out).toMatchObject({ verified: true, renumbered: undefined });
+  });
+
+  it('are reported where a second list starts at a number of its own', () => {
+    const three = level(0, '%1.').replace('w:start w:val="1"', 'w:start w:val="2"');
+    const lists = numberingXml([list(1, level(0, '%1.')), list(2, three)]);
+    const { was, out } = edit(
+      [item('A (10).'), item('B (10).', 2)],
+      () => '1. A (10).\n2. New (12).\n3. B (10).',
+      { 'word/numbering.xml': lists }
+    );
+    expect(was).toBe('1. A (10).\n2. B (10).');
+    expect(out).toMatchObject({ verified: true, renumbered: { typed: 3, word: 2 } });
+  });
+
+  it('do not turn the steps of a method into claims once the claim is reworded', () => {
+    const steps = [item('heating (S1);', 2), item('cooling (S2).', 2)];
+    const { was, out, xml } = edit(
+      [item('A method of:'), ...steps, item('The method of claim 1.')],
+      (c) => c.replace('A method of:', 'A method. Its steps are.').replace('cooling', 'chilling')
+    );
+    expect(was).toBe('1. A method of:\nheating (S1);\ncooling (S2).\n2. The method of claim 1.');
+    expect(xml).toContain(steps[0]);
+    expect(xml).toContain(steps[1].replace('cooling', 'chilling'));
+    expect(out).toMatchObject({ verified: true, diffs: [], renumbered: undefined });
   });
 });
 

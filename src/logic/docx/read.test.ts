@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { docxXmlToParagraphs, decodeXml, readDocx, DocxError } from './read.ts';
-import { para, documentXml, makeDocx, DE_BODY } from './fixture.ts';
+import { para, documentXml, makeDocx, numberingXml, list, level, DE_BODY } from './fixture.ts';
 
 const texts = (xml: string) => docxXmlToParagraphs(xml).map((p) => p.text);
 
@@ -45,14 +45,12 @@ describe('docxXmlToParagraphs', () => {
   it('keeps an empty paragraph as its own (blank) line', () => {
     expect(texts(para('a') + '<w:p/>' + para('b'))).toEqual(['a', '', 'b']);
   });
-  it('reads numbering', () => {
+  it('reads the style and the list a paragraph names', () => {
     const ps = docxXmlToParagraphs(
       para('Claims', { style: 'Heading1' }) + para('A device', { num: true, numId: 3 })
     );
-    expect(ps[0].numbered).toBe(false);
-    expect(ps[1].numbered).toBe(true);
-    expect(ps[1].numId).toBe(3);
-    expect(ps[1].ilvl).toBe(0);
+    expect(ps[0]).toMatchObject({ style: 'Heading1', numId: null, ilvl: null });
+    expect(ps[1]).toMatchObject({ style: '', numId: 3, ilvl: 0 });
   });
   it('excludes text-box content (it is inline in document.xml)', () => {
     const xml =
@@ -88,7 +86,7 @@ describe('docxXmlToParagraphs', () => {
     const pPr = `<w:pPr><w:jc w:val="both"/><w:pPrChange w:id="1"><w:pPr>${num}</w:pPr></w:pPrChange></w:pPr>`;
     const rPr = '<w:rPr><w:b/><w:rPrChange w:id="2"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr>';
     const [p] = docxXmlToParagraphs(`<w:p>${pPr}<w:r>${rPr}<w:t>x</w:t></w:r></w:p>`);
-    expect(p.numbered).toBe(false);
+    expect(p.numId).toBeNull();
     expect(p.src.pPrXml).toBe(pPr);
     expect(p.src.pieces[0].rPrXml).toBe(rPr);
   });
@@ -135,6 +133,21 @@ describe('readDocx', () => {
     const doc = readDocx(bytes);
     expect(doc.bytes).toBe(bytes);
     expect(doc.documentXml).toContain('<w:body>');
+  });
+  it('finds the parts by their relationships, not by their usual names', () => {
+    const rel = (type: string, target: string) =>
+      strToU8(
+        `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/></Relationships>`
+      );
+    const bytes = zipSync({
+      '_rels/.rels': rel('officeDocument', '/word/document2.xml'),
+      'word/_rels/document2.xml.rels': rel('numbering', 'numbering7.xml'),
+      'word/document2.xml': strToU8(documentXml(para('A device.', { num: true }))),
+      'word/numbering7.xml': strToU8(numberingXml([list(1, level(0, '%1.'))])),
+    });
+    const doc = readDocx(bytes);
+    expect(doc.part).toBe('word/document2.xml');
+    expect(doc.paragraphs[0].item).toEqual({ list: '1/0', n: 1, label: 'number' });
   });
   it('rejects a non-zip (a legacy binary .doc) with code notZip', () => {
     const notAZip = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);

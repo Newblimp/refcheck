@@ -56,6 +56,7 @@ describe('writeDocx — round trip', () => {
       'word/document.xml',
       'word/footer1.xml',
       'word/header1.xml',
+      'word/numbering.xml',
     ]);
   });
   it('keeps the paragraph properties and the first run formatting', () => {

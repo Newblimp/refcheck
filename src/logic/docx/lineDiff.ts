@@ -25,7 +25,7 @@ interface Bag {
 function bag(line: string): Bag {
   const words = new Map<string, number>();
   let total = 0;
-  for (const word of line.split(/\s+/)) {
+  for (const word of line.match(/[\p{L}\p{N}]+/gu) ?? []) {
     words.set(word, (words.get(word) ?? 0) + word.length);
     total += word.length;
   }

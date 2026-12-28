@@ -12,9 +12,9 @@
 //   paraXml.ts         how a paragraph takes new text without losing what else it
 //                      holds
 
-import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
+import { unzipSync, zipSync, strToU8 } from 'fflate';
 import { bufferLines } from '../blankEdges.ts';
-import { DocxError } from './read.ts';
+import { DocxError, readDocx } from './read.ts';
 import type { Para, PatentDoc } from './read.ts';
 import { alignLines } from './lineDiff.ts';
 import { applyCuts, editParagraph, fileText, mustStay, newParagraph, runFor } from './paraXml.ts';
@@ -284,7 +284,7 @@ export function writeDocx(doc: PatentDoc, buffers: WriteBuffer[]): Uint8Array {
 
   const xml = applySplices(doc.documentXml, splices);
   const entries = unzipSync(doc.bytes);
-  entries['word/document.xml'] = strToU8(xml);
+  entries[doc.part] = strToU8(xml);
   return zipSync(entries, { level: 6 });
 }
 
@@ -323,10 +323,4 @@ export function createDocx(sections: NewSection[]): Uint8Array {
 }
 
 /** Read back document.xml from a produced file — used by the tests. */
-export function documentXmlOf(bytes: Uint8Array): string {
-  const part = unzipSync(bytes, { filter: (f) => f.name === 'word/document.xml' })[
-    'word/document.xml'
-  ];
-  if (!part) throw new DocxError('noDocument');
-  return strFromU8(part);
-}
+export const documentXmlOf = (bytes: Uint8Array): string => readDocx(bytes).documentXml;

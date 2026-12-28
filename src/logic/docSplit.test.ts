@@ -2,10 +2,10 @@ import { describe, it, expect } from 'vitest';
 import type { SplitResult } from './docSplit.ts';
 import type { Para } from './docx/read.ts';
 import { splitPatentDoc, refListWritable } from './docSplit.ts';
-import { docxXmlToParagraphs } from './docx/read.ts';
-import { para, DE_BODY, EN_BODY } from './docx/fixture.ts';
+import { readDocx } from './docx/read.ts';
+import { para, DE_BODY, EN_BODY, makeDocx } from './docx/fixture.ts';
 
-const split = (body: string) => splitPatentDoc({ paragraphs: docxXmlToParagraphs(body) });
+const split = (body: string) => splitPatentDoc(readDocx(makeDocx(body)));
 
 describe('splitPatentDoc — German application', () => {
   const r = split(DE_BODY);
@@ -72,21 +72,60 @@ describe('splitPatentDoc — auto-numbered claims', () => {
       '<w:r><w:br w:type="page"/></w:r><w:r><w:t>second</w:t></w:r></w:p>';
     expect(split(body).claims).toBe('1. first\n\n2. second');
   });
-  it('flags multi-level numbering instead of guessing at it', () => {
-    const body =
-      para('Claims', { style: 'Heading1' }) +
-      para('A device (10).', { num: true }) +
-      para('a sub-feature', { num: true, ilvl: 1 });
-    const r = split(body);
+  const claims = (...items: string[]) =>
+    split(para('Claims', { style: 'Heading1' }) + items.join(''));
+  const item = (text: string, numId = 1, ilvl = 0) => para(text, { num: true, numId, ilvl });
+
+  it('flags claims with numbers that are no claim numbers instead of guessing at them', () => {
+    const r = claims(item('A device (10).', 1, 1), item('A device (10) of claim a).', 1, 1));
     expect(r.detected.unusualNumbering).toBe(true);
+    expect(r.claims).toBe('A device (10).\nA device (10) of claim a).');
   });
-  it('counts each numbering list separately', () => {
-    const body =
-      para('Claims', { style: 'Heading1' }) +
-      para('first', { num: true, numId: 1 }) +
-      para('second', { num: true, numId: 1 }) +
-      para('other list', { num: true, numId: 7 });
-    expect(split(body).claims).toBe('1. first\n2. second\n1. other list');
+  it('gives the steps and features inside a claim no number, and nothing to flag', () => {
+    const r = claims(
+      item('A method comprising the steps of:'),
+      item('heating (S1);', 2),
+      item('cooling (S2), by', 2),
+      item('air; or', 9),
+      item('water.', 1, 1),
+      item('The method of claim 1, comprising:'),
+      item('drying (S3).', 3),
+      item('The method of claim 2.')
+    );
+    expect(r.claims.split('\n')).toEqual([
+      '1. A method comprising the steps of:',
+      'heating (S1);',
+      'cooling (S2), by',
+      'air; or',
+      'water.',
+      '2. The method of claim 1, comprising:',
+      'drying (S3).',
+      '3. The method of claim 2.',
+    ]);
+    expect(r.detected.unusualNumbering).toBe(false);
+  });
+  it('gives the steps inside a typed claim no number either', () => {
+    const r = claims(para('1. A method of:'), item('heating (S1);'), item('cooling (S2).'));
+    expect(r.claims).toBe('1. A method of:\nheating (S1);\ncooling (S2).');
+  });
+  it('shows a second list of claims with the numbers Word gives it', () => {
+    // Counted from 1 again: the checker has to see that, as the reader will.
+    expect(claims(item('First.'), item('Second.'), item('Other list.', 7)).claims).toBe(
+      '1. First.\n2. Second.\n1. Other list.'
+    );
+    // Carrying on from the claim before, although that lacks its full stop.
+    expect(claims(para('1. First'), item(''), item('Second.')).claims).toBe(
+      '1. First\n\n2. Second.'
+    );
+  });
+  it('counts an empty list item, as Word does', () => {
+    expect(claims(item('First.'), item(''), item('Second.')).claims).toBe(
+      '1. First.\n\n3. Second.'
+    );
+  });
+  it('counts what stands before the claims, if it is in the same list', () => {
+    const r = split(item('An embodiment.') + para('Claims', { style: 'Heading1' }) + item('A.'));
+    expect(r.claims).toBe('2. A.');
   });
 });
 

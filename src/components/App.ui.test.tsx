@@ -204,7 +204,9 @@ describe('App (interactive)', () => {
     await waitFor(() => expect(q(container, '.lang-toggle button.active').textContent).toBe('DE'));
     // Warnings render in the language the import just switched TO, not the one
     // that was active when the file was dropped.
-    expect(await screen.findByText(/automatisch nummerierte Ansprüche/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Anspruchsnummern aus der Nummerierung von Word/)
+    ).toBeInTheDocument();
     // Claims landed in the other buffer, with auto-numbering reconstructed.
     fireEvent.click(screen.getByText('Ansprüche'));
     expect(editor().value).toMatch(/^1\. Vorrichtung \(10\)/);

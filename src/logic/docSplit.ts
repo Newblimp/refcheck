@@ -12,7 +12,7 @@
 
 import { SECTION_KINDS, matchHeading } from './headings.ts';
 import { bufferLines } from './blankEdges.ts';
-import { CLAIM_NUM_PREFIX_RE } from './constants.ts';
+import { startsWithClaimNumber } from './constants.ts';
 import type { HeadingMatch, SectionKind } from './headings.ts';
 import type { Lang } from './constants.ts';
 import type { Para, PatentDoc } from './docx/read.ts';
@@ -40,7 +40,7 @@ export interface SplitDetected {
   fellBack: boolean;
   /** How many claim numbers were reconstructed from Word's list numbering. */
   synthesizedClaimNumbers: number;
-  /** Multi-level list numbering was seen and deliberately not guessed at. */
+  /** Claims are numbered in a way that is no claim number ("1.2.", "IV."). */
   unusualNumbering: boolean;
   headings: DetectedHeading[];
 }
@@ -63,6 +63,8 @@ export interface SplitResult {
   claimsParas: Para[];
   /** Paragraphs backing `signList` — what refListWritable inspects. */
   signListParas: Para[];
+  /** Whether the items of a list in the claims section are claims, by list. */
+  claimLists: ReadonlyMap<string, boolean>;
   detected: SplitDetected;
 }
 
@@ -89,45 +91,59 @@ const nextOf = (
   after: number
 ): LocatedHeading | null => headings.find((h) => h.index > after && kinds.includes(h.kind)) || null;
 
+// The end of a claim: each is one sentence, so a list that starts before the
+// sentence has ended is a list inside the claim.
+const SENTENCE_END_RE = /[.!?]["'“”»›)\]]*$/;
+
 /**
- * Word auto-numbering lives in numbering.xml, not in the text — so an
- * auto-numbered claim arrives as "A device comprising…" with no "1.".
- * isClaimNumber() (constants.ts) needs a literal line-leading digit, so without
- * this every claims-mode check silently goes dead.
+ * Word numbers list items itself, so an auto-numbered claim arrives as "A device
+ * comprising…" with no "1.". isClaimNumber() (constants.ts) needs a literal
+ * line-leading digit, so without this every claims-mode check silently goes dead.
  *
- * We synthesize "N. " for auto-numbered paragraphs that do not already start
- * with a number. Only the common single-level decimal case is reconstructed;
- * deeper levels are left alone and reported via `unusualNumbering` so the UI can
- * warn rather than guess. The injected prefix is recorded on the provenance
- * handle so export can strip it again (otherwise Word would double-number).
+ * The number Word shows is put in front of the text and recorded on the provenance
+ * handle, so that export can strip it again (otherwise Word would double-number).
+ * Only claims get one: the steps inside a claim may be a numbered list as well, and
+ * would each read as a claim of their own. A claim numbered in a way that is no
+ * claim number ("1.2.", "IV.") is reported via `unusualNumbering`.
  */
-function applyClaimNumbering(paras: Para[]): {
+function applyClaimNumbering(
+  paras: Para[],
+  known: ReadonlyMap<string, boolean>
+): {
   paras: Para[];
+  areClaims: Map<string, boolean>;
   synthesized: number;
   unusual: boolean;
 } {
-  const counters = new Map<string, number>();
   let synthesized = 0,
-    unusual = false;
+    unusual = false,
+    last = 0, // the number of the claim before
+    inside = false; // a claim has begun and its sentence has not ended
+  const areClaims = new Map(known);
   const out = paras.map((p) => {
-    if (!p.numbered) return p;
-    if (p.ilvl > 0) {
-      unusual = true;
-      return p;
+    const line = p.text.trim();
+    if (!line) return p;
+    const typed = startsWithClaimNumber(p.text);
+    let prefix = '';
+    if (p.item && p.item.label !== 'mark' && !typed) {
+      const { list, label, n } = p.item;
+      if (label === 'other') unusual ||= !inside;
+      else {
+        // Steps are counted from 1; what carries on from the claim before is one.
+        if (!areClaims.has(list)) areClaims.set(list, !inside || n === last + 1);
+        if (areClaims.get(list)) prefix = `${n}. `;
+      }
     }
-    if (CLAIM_NUM_PREFIX_RE.test(p.text)) return p; // already numbered in text
-    if (!p.text.trim()) return p;
-    const key = p.numId == null ? '_' : String(p.numId);
-    const n = (counters.get(key) ?? 0) + 1;
-    counters.set(key, n);
+    if (typed || prefix) last = parseInt(prefix || line, 10);
+    inside = last > 0 && !SENTENCE_END_RE.test(line);
+    if (!prefix) return p;
     synthesized++;
-    const prefix = `${n}. `;
     // In front of the text, not of a page break the claim opens with, where the
     // number would stand on a line of its own.
     const text = p.text.replace(/^(?:\s*\n)?/, (breaks) => breaks + prefix);
     return { ...p, text, src: { ...p.src, synthesizedPrefix: prefix } };
   });
-  return { paras: out, synthesized, unusual };
+  return { paras: out, areClaims, synthesized, unusual };
 }
 
 /** Join paragraphs into buffer text, trimming leading/trailing blank lines. */
@@ -176,8 +192,15 @@ export function refListWritable(split: SplitResult | null | undefined): RefListW
   return { ok: true };
 }
 
-/** Split a parsed document into the Description and Claims buffers. */
-export function splitPatentDoc(doc: Pick<PatentDoc, 'paragraphs'> | null | undefined): SplitResult {
+/**
+ * Split a parsed document into the Description and Claims buffers.
+ * @param claimLists From an earlier split of the same document. Which lists hold
+ *   claims is read off the text around them, which may have been edited since
+ */
+export function splitPatentDoc(
+  doc: Pick<PatentDoc, 'paragraphs'> | null | undefined,
+  claimLists: ReadonlyMap<string, boolean> = new Map()
+): SplitResult {
   const paragraphs = doc?.paragraphs || [];
   const headings = findHeadings(paragraphs);
 
@@ -226,7 +249,7 @@ export function splitPatentDoc(doc: Pick<PatentDoc, 'paragraphs'> | null | undef
   // Claims: up to the sign list or the abstract.
   let claimsParas = rangeAfter(claimsH, [SECTION_KINDS.SIGN_LIST, SECTION_KINDS.ABSTRACT]);
 
-  const numbering = applyClaimNumbering(claimsParas);
+  const numbering = applyClaimNumbering(claimsParas, claimLists);
   claimsParas = numbering.paras;
 
   // The reference-sign list: excluded from the description and claims buffers,
@@ -258,6 +281,7 @@ export function splitPatentDoc(doc: Pick<PatentDoc, 'paragraphs'> | null | undef
     descParas,
     claimsParas,
     signListParas,
+    claimLists: numbering.areClaims,
     detected: {
       description: !!descH,
       claims: !!claimsH,

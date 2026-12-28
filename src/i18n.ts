@@ -114,8 +114,9 @@ const en = {
   impNoDesc: 'No “Detailed description” heading found — imported the whole document',
   impNoClaims: 'No claims heading found — claims buffer left empty',
   impRenumbered: (n: number) =>
-    `${n} auto-numbered claim${n === 1 ? '' : 's'} renumbered for checking`,
-  impUnusualNum: 'Multi-level claim numbering — please check the claim numbers',
+    `${n} claim number${n === 1 ? '' : 's'} taken from Word’s own numbering`,
+  impUnusualNum:
+    'Some claims have no plain number in Word (but “1.2.” or “IV.”, say) — please check them',
   impConfirm: 'Replace the current description and claims text?',
   impErrLegacy: 'Legacy .doc files cannot be read. Please save as .docx and try again.',
   impErrUnsupported: 'Only .docx files (text), PDFs and images (figures) can be opened.',
@@ -287,8 +288,10 @@ const de: Strings = {
   impNoDesc:
     'Keine Überschrift „Detaillierte Beschreibung“ gefunden — gesamtes Dokument importiert',
   impNoClaims: 'Keine Anspruchsüberschrift gefunden — Anspruchsfeld bleibt leer',
-  impRenumbered: (n) => `${n} automatisch nummerierte Ansprüche für die Prüfung neu nummeriert`,
-  impUnusualNum: 'Mehrstufige Anspruchsnummerierung — bitte Anspruchsnummern prüfen',
+  impRenumbered: (n) =>
+    `${n} Anspruchsnummer${n === 1 ? '' : 'n'} aus der Nummerierung von Word übernommen`,
+  impUnusualNum:
+    'Einige Ansprüche haben in Word keine einfache Nummer (sondern etwa „1.2.“ oder „IV.“) — bitte prüfen',
   impConfirm: 'Vorhandenen Text in Beschreibung und Ansprüchen ersetzen?',
   impErrLegacy: 'Alte .doc-Dateien können nicht gelesen werden. Bitte als .docx speichern.',
   impErrUnsupported:

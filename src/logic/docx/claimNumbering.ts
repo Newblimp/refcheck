@@ -19,8 +19,13 @@
 import { startsWithClaimNumber, stripClaimNumber } from '../constants.ts';
 import type { Para } from './read.ts';
 
-/** `<w:numPr>…</w:numPr>`, self-closing or not — removing it un-lists a paragraph. */
-const NUMPR_RE = /<w:numPr\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/w:numPr>)/g;
+/** `<w:numPr>…</w:numPr>`, self-closing or not. */
+const NUMPR_RE = /<w:numPr\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/w:numPr>)/;
+/** Takes a paragraph out of the list its style puts it into. */
+const NO_LIST = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>';
+// The children of <w:pPr> have a fixed order; these come before <w:numPr>.
+const BEFORE_NUMPR_RE =
+  /^<w:pPr\b[^>]*>(?:\s*<w:(?:pStyle|keepNext|keepLines|pageBreakBefore|framePr|widowControl)\b[^>]*\/>)*/;
 
 /** Is this line a claim (i.e. does it open with a number)? */
 export const isClaimLine = startsWithClaimNumber;
@@ -51,27 +56,29 @@ export function stripAutoNumber(text: string, para: Para): string {
  * The claim paragraph that shows how this section numbers its claims, or null
  * when the numbers are typed into the text.
  *
- * The FIRST claim decides. A synthesized prefix is the marker of a Word list:
- * the import injects one exactly when Word numbers the paragraph itself
- * (single-level decimal `<w:numPr>`). Any list item further down proves nothing:
- * the steps or bullets inside a claim whose own number is typed are list items
- * too, and taking one of those as the model turned every claim into a bullet.
+ * The FIRST claim decides. A synthesized prefix is the marker of a Word list: the
+ * import injects one exactly when the number of a claim is Word's.
  *
  * @param paras The claims section's paragraphs
  */
 export function claimListTemplate(paras: Para[]): Para | null {
   const first = paras.find((p) => p.src.synthesizedPrefix || isClaimLine(p.text));
-  return first?.src.synthesizedPrefix && first.numbered && first.ilvl === 0 ? first : null;
+  return first?.src.synthesizedPrefix ? first : null;
 }
 
 /** The paragraph taken out of Word's list, for text that carries its own number or none. */
 export function unlisted(para: Para): Para {
-  const src = {
-    ...para.src,
-    pPrXml: (para.src.pPrXml || '').replace(NUMPR_RE, ''),
-    synthesizedPrefix: '',
-  };
-  return { ...para, src, numbered: false };
+  if (!para.item) return para;
+  // What the paragraph was before a tracked change stays on record as it was.
+  const [now = '', ...before] = para.src.pPrXml.split(/(?=<w:pPrChange\b)/);
+  let pPrXml = now.replace(NUMPR_RE, para.styleListed ? NO_LIST : '');
+  if (para.styleListed && !pPrXml.includes(NO_LIST))
+    pPrXml =
+      BEFORE_NUMPR_RE.test(now) && !now.endsWith('/>')
+        ? now.replace(BEFORE_NUMPR_RE, (head) => head + NO_LIST)
+        : `<w:pPr>${NO_LIST}</w:pPr>`;
+  const src = { ...para.src, pPrXml: pPrXml + before.join(''), synthesizedPrefix: '' };
+  return { ...para, src, item: null };
 }
 
 /**
@@ -98,18 +105,13 @@ export function conformClaim(
 ): { para: Para; text: string } {
   const own = para.src.synthesizedPrefix;
   if (!isClaimLine(line)) return { para: own ? unlisted(para) : para, text: line };
-  // Multi-level numbering is the case docSplit refuses to guess at (it
-  // synthesizes no number and flags `unusualNumbering`); guessing here instead
-  // would be no better informed.
-  if (para.ilvl > 0) return { para, text: line };
-
-  // Word numbers this paragraph already. Where claims are typed it is a step
-  // inside a claim, and only stays one while it still shows Word's number.
+  // Word numbers this claim already. Where the others are typed, only for as long
+  // as it is to show the number Word gives it.
   if (own && (listTpl || line.trimStart().startsWith(own)))
     return { para, text: stripClaimNumber(line) };
   // The number is part of the text, so nothing may carry list numbering that
   // would add a second one in front of it.
-  if (!listTpl) return { para: para.numbered ? unlisted(para) : para, text: line };
+  if (!listTpl) return { para: unlisted(para), text: line };
   // Word supplies the number, so the paragraph must become a list item and the
   // typed number must go.
   const src = {
@@ -117,5 +119,5 @@ export function conformClaim(
     pPrXml: listTpl.src.pPrXml,
     synthesizedPrefix: listTpl.src.synthesizedPrefix,
   };
-  return { para: { ...para, src, numbered: true }, text: stripClaimNumber(line) };
+  return { para: { ...para, src, item: listTpl.item }, text: stripClaimNumber(line) };
 }

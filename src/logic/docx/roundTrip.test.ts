@@ -3,9 +3,11 @@
 // judges the result on its own terms rather than by asking verify.ts, and then
 // checks that verify.ts comes to the same conclusion.
 import { describe, it, expect } from 'vitest';
+import { strToU8 } from 'fflate';
 import { importPatentDoc, exportPatentDoc } from '../importDoc.ts';
 import { documentXmlOf } from './write.ts';
 import { readDocx } from './read.ts';
+import { splitPatentDoc } from '../docSplit.ts';
 import { makeDocx, para, xmlFault } from './fixture.ts';
 
 /** A seeded generator, so a failure is the same failure on the next run. */
@@ -25,13 +27,21 @@ const unseen = (i: number) => [
 const table = (cells: string[]) =>
   `<w:tbl><w:tr>${cells.map((c) => `<w:tc>${c}</w:tc>`).join('')}</w:tr></w:tbl>`;
 
-type Kind = 'prose' | 'typed' | 'list';
+// Claims numbered by hand, by a list, by their style, and by a list with the steps of
+// a method in a second one.
+type Kind = 'prose' | 'typed' | 'list' | 'style' | 'steps';
+
+const STYLES = strToU8(
+  '<w:styles><w:style w:type="paragraph" w:styleId="Claim">' +
+    '<w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>'
+);
+const inList = (id: number) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr>`;
 
 /** The lines as the user sees them, claim numbers left out of the comparison. */
 const shown = (text: string, kind: Kind): string[] =>
   text
     .split('\n')
-    .map((l) => (kind === 'list' ? l.replace(/^\d+\. /, '# ') : l))
+    .map((l) => (kind === 'typed' ? l : l.replace(/^\d+\. /, '# ')))
     .filter((l) => l.trim());
 
 function run(kind: Kind, seed: number) {
@@ -43,9 +53,11 @@ function run(kind: Kind, seed: number) {
   const holds = new Map<string, string>();
   const n = 2 + below(6);
   for (let i = 0; i < n; i++) {
-    const text = `Paragraph ${i} with sign ${below(50)}.`;
+    const text = `Paragraph ${i} with sign ${below(50)} of part${i} and piece${i}${kind === 'steps' && i % 3 < 2 ? ':' : '.'}`;
     // Each has formatting of its own, which only a paragraph left alone keeps.
-    const own = `<w:pPr>${kind === 'list' ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}<w:ind w:left="${i}"/></w:pPr>`;
+    const step = kind === 'steps' && i % 3 > 0;
+    const listed = kind === 'style' ? '<w:pStyle w:val="Claim"/>' : inList(step ? 2 : 1);
+    const own = `<w:pPr>${kind === 'prose' || kind === 'typed' ? '' : listed}<w:ind w:left="${i}"/></w:pPr>`;
     const run = `<w:r><w:t>${kind === 'typed' ? `${i + 1}. ` : ''}Para</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>${text.slice(4)}</w:t></w:r>`;
     const thing = rnd() < 0.5 ? (unseen(i)[below(5)] ?? '') : '';
     holds.set(text, thing);
@@ -66,7 +78,7 @@ function run(kind: Kind, seed: number) {
     H('Abstract') +
     para('A device.');
 
-  const imported = importPatentDoc(makeDocx(body));
+  const imported = importPatentDoc(makeDocx(body, { 'word/styles.xml': STYLES }));
   const { description, claims: claimsText } = imported.split;
   const lines = (claims ? claimsText : description).split('\n');
   const edited = new Set<string>();
@@ -97,7 +109,8 @@ function run(kind: Kind, seed: number) {
     claims: claims ? text : '',
     refList: '',
   });
-  const again = importPatentDoc(out.bytes).split;
+  // Which list holds the steps shows in the text of the claims, before it is edited.
+  const again = splitPatentDoc(readDocx(out.bytes), imported.split.claimLists);
   return {
     imported,
     out,
@@ -109,7 +122,7 @@ function run(kind: Kind, seed: number) {
 }
 
 describe('random edits survive the round trip', () => {
-  it.each(['prose', 'typed', 'list'] as const)('%s', (kind) => {
+  it.each(['prose', 'typed', 'list', 'style', 'steps'] as const)('%s', (kind) => {
     for (let seed = 1; seed <= 150; seed++) {
       const { imported, out, text, again, edited, holds } = run(kind, seed);
       const xml = documentXmlOf(out.bytes);

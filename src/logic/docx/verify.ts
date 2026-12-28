@@ -191,7 +191,7 @@ export function verifyExport(
   let file: SplitDoc;
   try {
     const doc = readDocx(bytes);
-    file = { doc, split: splitPatentDoc(doc) };
+    file = { doc, split: splitPatentDoc(doc, source?.split.claimLists) };
   } catch (e) {
     const code = e instanceof DocxError ? e.code : undefined;
     return { ok: false, diffs: [], error: code ?? 'unreadable' };
