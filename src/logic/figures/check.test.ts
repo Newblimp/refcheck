@@ -26,6 +26,12 @@ describe('textSigns', () => {
     });
     expect(textSigns(null, null, '').source).toBe('none');
   });
+
+  it('takes a sign within a range of the list as known, but asks for none', () => {
+    const t = textSigns(null, null, '18-22 rivets');
+    expect(signs(t.signs)).toEqual(['18', '22']);
+    expect(t.known.has('20')).toBe(true);
+  });
 });
 
 describe('checkFigures', () => {
@@ -35,6 +41,18 @@ describe('checkFigures', () => {
     expect(signs(c.missing)).toEqual(['10', '14']);
     expect(c.placed).toMatchObject([{ sign: '12', on: [{ sheet: 2, count: 2 }] }]);
     expect(c.total).toBe(3);
+  });
+
+  it('takes the sign of an arrow for one only when it is one', () => {
+    const axis = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+    ] as [{ x: number; y: number }, { x: number; y: number }];
+    const on = ['', 'A', 'X', '12', '99'].map((sign) => labelOf({ sign, axis, leader: 'line' }));
+    const c = checkFigures(text, addLabels(docOf({}), 1, on));
+    expect(signs(c.placed)).toEqual(['12']);
+    expect(signs(c.unknown)).toEqual(['99']);
+    expect(c.loose).toBe(0);
   });
 
   it('does not ask for a sign the drafter set aside, but still counts it once placed', () => {

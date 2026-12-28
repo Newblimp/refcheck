@@ -11,6 +11,7 @@ import { addChart, addFlow, addLabels, glue, kept, moveSheet, setJoin, setOff } 
 import { layoutPatch } from './relabel.ts';
 import { docOf, labelOf } from './fixture.ts';
 import type { Raster } from './exportPdf.ts';
+import type { Axis } from './geometry.ts';
 import type { FigDoc } from './model.ts';
 
 const font = new Uint8Array(
@@ -333,6 +334,22 @@ describe('overlayOps', () => {
     expect(ops('arrow')).toMatch(/ h f/);
     expect(ops('none')).not.toMatch(/ S$/m);
     expect(ops('none')).toContain('(10) Tj');
+  });
+
+  it('draws an arrow for a direction, with its sign or without', () => {
+    const axis: Axis = [
+      { x: 100, y: 700 },
+      { x: 170, y: 700 },
+    ];
+    const ops = (sign: string) =>
+      overlayOps([labelOf({ sign, axis, leader: 'none' })], 14, [1, 0, 0, -1, 0, 842], 'F');
+    for (const sign of ['', 'A']) {
+      expect(ops(sign).match(/ l S/g)).toHaveLength(1);
+      expect(ops(sign).match(/ h f/g)).toHaveLength(1);
+      expect(ops(sign)).toContain('100 700 m');
+    }
+    expect(ops('')).not.toContain('Tj');
+    expect(ops('A')).toContain('(A) Tj');
   });
 
   it('draws one line per element a sign points at', () => {

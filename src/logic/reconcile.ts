@@ -1,4 +1,4 @@
-import { compareSigns } from './constants.ts';
+import { CONNECTOR_WORDS, compareSigns, isOrd } from './constants.ts';
 import { stem } from './stem.ts';
 import { buildRefList } from './reflist.ts';
 import { parseRefList } from './refListParse.ts';
@@ -79,13 +79,20 @@ export function reconcileRefList(
   // First listing wins for a sign listed twice; the duplication is reported
   // separately rather than being allowed to skew the comparison.
   const listBySign = new Map<string, RefListEntry>();
-  for (const e of entries) if (!listBySign.has(e.sign)) listBySign.set(e.sign, e);
+  for (const e of entries) {
+    const known = listBySign.get(e.sign);
+    // What is written out wins over what a range covers.
+    if (!known || (known.implied && !e.implied)) listBySign.set(e.sign, e);
+  }
 
   const listedNotUsed: ListedNotUsed[] = [];
   const termMismatch: TermMismatch[] = [];
   let matched = 0;
+  let listed = 0;
   for (const [sign, entry] of listBySign) {
     const row = usedBySign.get(sign);
+    if (!row && entry.implied) continue;
+    listed++;
     if (!row) {
       listedNotUsed.push({ sign, term: entry.term });
       continue;
@@ -93,7 +100,12 @@ export function reconcileRefList(
     // Compare on stems, so "bearings" in the list and "bearing" in the text are
     // the same term rather than a false alarm. Multi-word terms compare
     // word-by-word, which is how termStem is built in the first place.
-    if (stemPhrase(entry.term, lang) === stemPhrase(row.term, lang)) matched++;
+    if (
+      stemPhrase(entry.term, lang) === stemPhrase(row.term, lang) ||
+      (entry.shared &&
+        stemPhrase(kind(entry.term, lang), lang) === stemPhrase(kind(row.term, lang), lang))
+    )
+      matched++;
     else termMismatch.push({ sign, listTerm: entry.term, textTerm: row.term });
   }
 
@@ -111,10 +123,19 @@ export function reconcileRefList(
     usedNotListed,
     termMismatch,
     duplicates,
-    listed: listBySign.size,
+    listed,
     matched,
     hasAny: !!hasAny,
   };
+}
+
+/** A term without what tells several of a kind apart. A row for two signs ("8, 9
+ *  wheel", "8, 9 front and rear wheel") is right about the "front wheel 8". */
+function kind(phrase: string, lang: Lang): string {
+  const words = phrase.split(/\s+/);
+  const isMark = (w: string) => isOrd(w, lang) || CONNECTOR_WORDS.includes(w.toLowerCase());
+  while (words.length > 1 && isMark(words[0] ?? '')) words.shift();
+  return words.join(' ');
 }
 
 /** Stem every word of a term so list and text spellings compare fairly. */

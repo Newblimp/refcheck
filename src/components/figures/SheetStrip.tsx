@@ -22,7 +22,7 @@ interface ThumbProps {
 const Thumb = memo(function Thumb(p: ThumbProps) {
   const { t, sheet, name, active, open } = p;
   const card = useRef<HTMLDivElement | null>(null);
-  const marks = sheet.flow?.charts.flat().length ?? sheet.labels.length;
+  const marks = sheet.flow?.charts.flat().length ?? sheet.labels.filter((l) => l.sign).length;
 
   useEffect(() => {
     if (active) card.current?.scrollIntoView?.({ block: 'nearest' });

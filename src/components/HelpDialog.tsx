@@ -53,6 +53,7 @@ export const FIG_BINDINGS: typeof BINDINGS = [
   { keys: ['mod', 'click'], desc: 'figLink' },
   { keys: ['Alt', 'click'], desc: 'figBare' },
   { keys: ['L / A / N'], desc: 'figStyle' },
+  { keys: ['D'], desc: 'figArrow' },
   { keys: ['Enter / Del'], desc: 'figEdit' },
   { keys: ['mod', 'Z'], desc: 'figUndo' },
   { keys: ['Esc'], desc: 'figStop' },

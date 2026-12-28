@@ -161,7 +161,7 @@ const en = {
   editorAria: 'Patent text',
   reconcileLbl: 'Reference list check',
   reconcilePh:
-    'Paste your list of reference signs here (e.g. "10 housing") to check it against the text…',
+    'Paste your list of reference signs here (e.g. "10 housing" or "8, 9 wheel") to check it against the text…',
   reconcileOk: (n: number) => `${n} entries match the text`,
   listedNotUsed: 'listed, never used in the text',
   usedNotListed: 'used in the text, not listed',
@@ -333,7 +333,7 @@ const de: Strings = {
   editorAria: 'Patenttext',
   reconcileLbl: 'Bezugszeichenliste prüfen',
   reconcilePh:
-    'Bezugszeichenliste hier einfügen (z. B. „10 Gehäuse“), um sie mit dem Text abzugleichen…',
+    'Bezugszeichenliste hier einfügen (z. B. „10 Gehäuse“ oder „8, 9 Rad“), um sie mit dem Text abzugleichen…',
   reconcileOk: (n) => `${n} Einträge stimmen mit dem Text überein`,
   listedNotUsed: 'in der Liste, im Text nicht verwendet',
   usedNotListed: 'im Text verwendet, nicht in der Liste',

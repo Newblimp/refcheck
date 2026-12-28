@@ -1,5 +1,12 @@
 import { memo } from 'react';
-import { CAP, labelBox, leaderGap, leaderLine, lineWidth } from '../../logic/figures/geometry.ts';
+import {
+  CAP,
+  axisLine,
+  labelBox,
+  leaderGap,
+  leaderLine,
+  lineWidth,
+} from '../../logic/figures/geometry.ts';
 import { isLoose } from '../../logic/figures/model.ts';
 import type { Pt } from '../../logic/figures/geometry.ts';
 import type { FigLabel } from '../../logic/figures/model.ts';
@@ -41,8 +48,21 @@ function LabelViewImpl({ label: l, size, zoom, selected, hot, bad, ghost }: Labe
     .filter(Boolean)
     .join(' ');
   const r = 5 / zoom;
+  const arrow = l.axis && axisLine(l.axis, size);
   return (
     <g className={cls} data-label={ghost ? undefined : l.id}>
+      {arrow && (
+        <>
+          {/* The arrow itself is too thin to take hold of. */}
+          <path className="fl-axis" data-axis="" d={`M${l.axis?.map(at).join('L')}`} />
+          <path
+            className="fl-ink"
+            d={`M${arrow.line.map(at).join('L')}`}
+            strokeWidth={lineWidth(size)}
+          />
+          <polygon className="fl-head" points={arrow.head.map(at).join(' ')} />
+        </>
+      )}
       {l.leader !== 'none' &&
         l.tips.map((tip, i) => {
           const line = leaderLine(l.sign, l, size, tip, l.leader === 'arrow');
@@ -59,21 +79,29 @@ function LabelViewImpl({ label: l, size, zoom, selected, hot, bad, ghost }: Labe
             </g>
           );
         })}
-      <rect
-        className="fl-box"
-        x={box.x0}
-        y={box.y0}
-        width={box.x1 - box.x0}
-        height={box.y1 - box.y0}
-        rx={size * 0.15}
-      />
-      <text x={l.x} y={l.y + (size * CAP) / 2} fontSize={size}>
-        {l.sign}
-      </text>
-      {!ghost && (
-        // Pull from here to an element: a leader line from the number's side.
-        <circle className="fl-link" data-link="" cx={l.x} cy={box.y1 + r} r={r} />
+      {l.sign && (
+        <>
+          <rect
+            className="fl-box"
+            x={box.x0}
+            y={box.y0}
+            width={box.x1 - box.x0}
+            height={box.y1 - box.y0}
+            rx={size * 0.15}
+          />
+          <text x={l.x} y={l.y + (size * CAP) / 2} fontSize={size}>
+            {l.sign}
+          </text>
+          {!ghost && (
+            // Pull from here to an element: a leader line from the number's side.
+            <circle className="fl-link" data-link="" cx={l.x} cy={box.y1 + r} r={r} />
+          )}
+        </>
       )}
+      {selected &&
+        l.axis?.map((end, i) => (
+          <circle className="fl-tip" key={`e${i}`} data-axis={i} cx={end.x} cy={end.y} r={r} />
+        ))}
       {selected &&
         l.leader !== 'none' &&
         l.tips.map((tip, i) => (

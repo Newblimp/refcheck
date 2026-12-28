@@ -143,9 +143,7 @@ export function leaderLine(
   const w = arrow ? handle(swing * 0.4) : v;
   const head = arrow ? arrowHead({ x: tip.x - w.x, y: tip.y - w.y }, tip, size, len) : null;
   // The line stops at the base of the head, or its end would show past the point.
-  const end = head
-    ? { x: (head[1].x + head[2].x) / 2, y: (head[1].y + head[2].y) / 2 }
-    : { ...tip };
+  const end = head ? headBase(head) : { ...tip };
   const q = dist(from, end) / len;
   return {
     curve: [
@@ -184,6 +182,21 @@ export function arrowHead(from: Pt, tip: Pt, size: number, room: number): [Pt, P
   return [tip, { x: bx - uy * half, y: by + ux * half }, { x: bx + uy * half, y: by - ux * half }];
 }
 
+/** Where the line of an arrow ends: inside its head, or it would show beside the point. */
+export const headBase = ([, a, b]: [Pt, Pt, Pt]): Pt => ({
+  x: (a.x + b.x) / 2,
+  y: (a.y + b.y) / 2,
+});
+
+/** An arrow that shows a direction (axis.ts), from its tail to its tip … */
+export type Axis = [tail: Pt, tip: Pt];
+
+/** … and as it is drawn. */
+export function axisLine([tail, tip]: Axis, size: number): { line: Axis; head: [Pt, Pt, Pt] } {
+  const head = arrowHead(tail, tip, size, dist(tail, tip));
+  return { line: [tail, headBase(head)], head };
+}
+
 const side = (a: Pt, b: Pt, c: Pt) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 
 /** Do the open segments ab and cd cross? Touching ends do not count: two
@@ -212,8 +225,8 @@ export interface Path {
   pts: Pt[];
   box: Box;
 }
-export function pathOf(line: LeaderLine): Path {
-  const pts = flatten(line.curve);
+export const pathOf = (line: LeaderLine): Path => pathThrough(flatten(line.curve));
+export function pathThrough(pts: Pt[]): Path {
   const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   for (const p of pts) {
     if (p.x < box.x0) box.x0 = p.x;

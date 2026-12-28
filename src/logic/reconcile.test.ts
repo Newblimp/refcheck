@@ -47,6 +47,64 @@ describe('parseRefList', () => {
     expect(parseRefList('10\n12 cover').entries).toHaveLength(1);
   });
 
+  describe('rows that name several signs', () => {
+    const rows = (text: string) =>
+      parseRefList(text)
+        .entries.filter((e) => !e.implied)
+        .map((e) => `${e.sign}=${e.term}`);
+
+    it('reads every sign, however they are joined', () => {
+      for (const row of [
+        '8, 9 wheel',
+        '8,9 wheel',
+        '8 , 9\twheel',
+        '8; 9: wheel',
+        '8/9 wheel',
+        '8 & 9 wheel',
+        '8 and 9 wheel',
+        '8, and 9 wheel',
+        '8 and/or 9 - wheel',
+        '8, 9 – wheel',
+        '8-9 wheel',
+        '8 – 9 wheel',
+        '8 to 9 wheel',
+      ])
+        expect(rows(row), row).toEqual(['8=wheel', '9=wheel']);
+      expect(rows('8 und 9 Rad')).toEqual(['8=Rad', '9=Rad']);
+      expect(rows('8 bis 9 Rad')).toEqual(['8=Rad', '9=Rad']);
+      expect(rows("10a, 10b, 10' and 12) cover plate")).toEqual([
+        '10a=cover plate',
+        '10b=cover plate',
+        "10'=cover plate",
+        '12=cover plate',
+      ]);
+      expect(rows('I, II.1 heating')).toEqual(['I=heating', 'II.1=heating']);
+    });
+
+    it('leaves a number that belongs to the term with it', () => {
+      expect(rows('10 12 V battery')).toEqual(['10=12 V battery']);
+      expect(rows('10 - 12 V supply')).toEqual(['10=12 V supply']);
+      expect(rows('10 - 2 wheels')).toEqual(['10=2 wheels']);
+      expect(rows('1 - 5/2-way valve')).toEqual(['1=5/2-way valve']);
+      expect(rows('10 - V belt')).toEqual(['10=V belt']);
+      expect(rows('2,5 mm bore')).toEqual([]);
+      expect(rows('8, 9')).toEqual([]);
+    });
+
+    it('covers what lies within a range, without claiming that it exists', () => {
+      const all = (text: string) => parseRefList(text).entries;
+      expect(all('18-21 rivets').map((e) => [e.sign, !!e.implied])).toEqual([
+        ['18', false],
+        ['21', false],
+        ['19', true],
+        ['20', true],
+      ]);
+      expect(all('10a to 10c seal').map((e) => e.sign)).toEqual(['10a', '10c', '10b']);
+      expect(all('10-9999 housing')).toHaveLength(2);
+      expect(parseRefList('10-20 frame\n12 bolt').duplicates).toEqual([]);
+    });
+  });
+
   it('reports a sign listed twice with different terms', () => {
     const { duplicates } = parseRefList('10 housing\n12 cover\n10 casing');
     expect(duplicates).toEqual([{ sign: '10', terms: ['housing', 'casing'] }]);
@@ -84,6 +142,35 @@ describe('reconcileRefList', () => {
   it('flags a sign listed but never used — a leftover from a deleted passage', () => {
     const r = must(reconcileRefList('10 housing\n12 cover\n14 shaft\n99 flywheel', res(), 'en'));
     expect(r.listedNotUsed).toEqual([{ sign: '99', term: 'flywheel' }]);
+  });
+
+  describe('with several signs in one row', () => {
+    const check = (list: string, text: string, lang: 'en' | 'de' = 'en') =>
+      must(reconcileRefList(list, extractData(text, lang), lang));
+
+    it('compares each of them with the text', () => {
+      const text = 'A wheel 8 and a wheel 9 turn. The wheels 8, 9 stop.';
+      expect(check('8, 9 wheel', text)).toMatchObject({ hasAny: false, matched: 2, listed: 2 });
+      expect(check('8, 9, 11 wheel', text).listedNotUsed).toEqual([{ sign: '11', term: 'wheel' }]);
+      expect(check('8, 9 gear', text).termMismatch.map((m) => m.sign)).toEqual(['8', '9']);
+    });
+
+    it('accepts what the text tells them apart by, which one row cannot say', () => {
+      const text = 'A front wheel 8 and a rear wheel 9 turn. The front wheel 8 stops.';
+      expect(check('8, 9 wheel', text).termMismatch).toEqual([]);
+      expect(check('8, 9 front and rear wheel', text).termMismatch).toEqual([]);
+      expect(check('8 wheel\n9 rear wheel', text).termMismatch).toHaveLength(1);
+      const de = 'Ein erstes Rad 8 und ein zweites Rad 9 drehen sich. Das erste Rad 8 steht.';
+      expect(check('8, 9 Räder', de, 'de').termMismatch).toEqual([]);
+    });
+
+    it('takes a sign within a range as listed, and misses none of them', () => {
+      const text = 'A rivet 18, a rivet 20 and a rivet 22 hold.';
+      expect(check('18-22 rivets', text)).toMatchObject({ hasAny: false, matched: 3, listed: 3 });
+      expect(check('18-22 rivets\n20 bolt', text).termMismatch).toEqual([
+        { sign: '20', listTerm: 'bolt', textTerm: 'rivet' },
+      ]);
+    });
   });
 
   it('flags a sign used but missing from the list', () => {

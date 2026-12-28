@@ -523,7 +523,8 @@
   cursor: crosshair;
 }
 .fig-page svg.covering,
-.covering .fp rect {
+.covering .fp rect,
+.covering .fl * {
   cursor: crosshair;
 }
 /* A label glued over the printed one: white on white, so only its frame shows it. */
@@ -554,6 +555,18 @@
 .fl-head {
   fill: var(--ink);
   pointer-events: none;
+}
+/* Where an arrow for a direction is taken hold of. */
+.fl-axis {
+  cursor: move;
+  stroke: transparent;
+  stroke-width: 13px;
+  touch-action: none;
+  vector-effect: non-scaling-stroke;
+}
+.fl:hover .fl-axis,
+.fl.sel .fl-axis {
+  stroke: var(--pick-bg);
 }
 .fl-box {
   cursor: move;

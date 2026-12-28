@@ -1,4 +1,4 @@
-import { CAP, leaderLine, lineWidth, textWidth } from './geometry.ts';
+import { CAP, axisLine, leaderLine, lineWidth, textWidth } from './geometry.ts';
 import { along, across } from './relabel.ts';
 import type { FlowLayout, Word } from './flow.ts';
 import type { Pt } from './geometry.ts';
@@ -41,20 +41,24 @@ export function overlayOps(
 ): string {
   const out = ['q', `${invert(matrix).map(n).join(' ')} cm`, '0 g 0 G 1 J 1 j'];
   out.push(`${n(lineWidth(size))} w`);
+  const triangle = ([p, a, b]: [Pt, Pt, Pt]) => `${at(p)} m ${at(a)} l ${at(b)} l h f`;
   for (const l of labels) {
+    if (l.axis) {
+      const { line, head } = axisLine(l.axis, size);
+      out.push(`${at(line[0])} m ${at(line[1])} l S`, triangle(head));
+    }
     if (l.leader === 'none') continue;
     for (const tip of l.tips) {
       const line = leaderLine(l.sign, l, size, tip, l.leader === 'arrow');
       if (!line) continue;
       const [from, c1, c2, end] = line.curve;
       out.push(`${at(from)} m ${at(c1)} ${at(c2)} ${at(end)} c S`);
-      if (!line.head) continue;
-      const [p, a, b] = line.head;
-      out.push(`${at(p)} m ${at(a)} l ${at(b)} l h f`);
+      if (line.head) out.push(triangle(line.head));
     }
   }
   out.push(`BT /${font} ${n(size)} Tf`);
   for (const l of labels) {
+    if (!l.sign) continue;
     const x = l.x - textWidth(l.sign, size) / 2;
     const y = l.y + (size * CAP) / 2;
     out.push(`1 0 0 -1 ${n(x)} ${n(y)} Tm ${pdfString(l.sign)} Tj`);
