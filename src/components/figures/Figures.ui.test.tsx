@@ -594,3 +594,143 @@ describe('Figures: undo, saving and export', () => {
     expect(next()).toBe('10');
   });
 });
+
+describe('Figures: a method flowchart', () => {
+  const METHOD = [
+    'Fig. 1 shows a wire 10. Fig. 3 shows a method comprising',
+    'providing I the wire 10, heating II the wire 10 and cooling III the wire 10.',
+  ].join('\n');
+  const method = {
+    desc: extractData(METHOD, 'en', {}, true, false),
+    descText: METHOD,
+  };
+  const add = () => fireEvent.click(screen.getByText('+ Method flowchart'));
+  const inFlow = () =>
+    [...document.querySelectorAll('.fig-page .flow text')].map((x) => x.textContent);
+  const heads = () => document.querySelectorAll('.fig-page .flow polygon').length;
+  const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+  const enter = (el: HTMLInputElement, value: string) => {
+    el.focus();
+    fireEvent.input(el, { target: { value } });
+    act(() => el.blur());
+  };
+
+  it('adds a page with the steps of the text, and the next figure number', async () => {
+    await setup(method);
+    add();
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'Fig. 3']);
+    expect(heads()).toBe(2);
+    expect(screen.getByLabelText('Sheets').textContent).toContain('Fig. 3');
+    // Its steps are on a figure now, so nothing asks for them.
+    expect(screen.queryByText(/Add from the text/)).toBeNull();
+    expect(screen.queryByText(/Not in the text yet/)).toBeNull();
+  });
+
+  it('follows a change of its figure number', async () => {
+    await setup(method);
+    add();
+    enter(q<HTMLInputElement>(document, '.fig-name input'), '7');
+    expect(inFlow().pop()).toBe('Fig. 7');
+  });
+
+  it('describes a branch and a repetition by what a step follows', async () => {
+    await setup(method);
+    add();
+    expect(field('Step III follows').placeholder).toBe('II');
+    enter(field('Step III follows'), 'I');
+    fireEvent.click(screen.getByText('+ Step'));
+    enter(field('Step IV follows'), 'ii, iii');
+    expect(field('Step IV follows').value).toBe('II, III');
+    expect(heads()).toBe(4);
+    enter(field('Step II follows'), 'I, IV');
+    expect(heads()).toBe(5);
+    expect(screen.getByText(/Not in the text yet: IV/)).toBeInTheDocument();
+  });
+
+  it('marks what names no step, and does not keep it', async () => {
+    await setup(method);
+    add();
+    const el = field('Step III follows');
+    el.focus();
+    fireEvent.input(el, { target: { value: 'XX' } });
+    expect(el).toHaveAttribute('aria-invalid', 'true');
+    act(() => el.blur());
+    expect(el.value).toBe('');
+    expect(heads()).toBe(2);
+  });
+
+  it('has plain lines instead of arrows, by button or key, and undoes it', async () => {
+    await setup(method);
+    add();
+    fireEvent.click(screen.getByText('Lines'));
+    expect(heads()).toBe(0);
+    key('a');
+    expect(heads()).toBe(2);
+    key('l');
+    key('z', { ctrlKey: true });
+    expect(heads()).toBe(2);
+  });
+
+  it('inserts and removes steps, the numerals counting on', async () => {
+    await setup(method);
+    add();
+    fireEvent.click(screen.getByLabelText('Insert a step after I'));
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'IV', 'Fig. 3']);
+    fireEvent.click(screen.getByLabelText('Remove step II'));
+    fireEvent.click(screen.getByLabelText('Remove step I'));
+    expect(inFlow()).toEqual(['I', 'II', 'Fig. 3']);
+  });
+
+  it('offers the numerals that come into the text later', async () => {
+    const { rerender, props } = await setup(method);
+    add();
+    const descText = `${METHOD} In step IV it is tested.`;
+    const desc = extractData(descText, 'en', {}, true, false);
+    rerender(<Figures {...props} incoming={null} desc={desc} descText={descText} />);
+    fireEvent.click(screen.getByText('Add from the text: IV'));
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'IV', 'Fig. 3']);
+  });
+
+  it('goes to the row of a box that is clicked, and places no sign on the sheet', async () => {
+    await setup(method);
+    add();
+    const box = q(document, '.fig-page [data-step]:nth-of-type(2) rect');
+    click(300, 400, {}, box);
+    await waitFor(() => expect(document.activeElement).toBe(field('Step II follows')));
+    field('Step II follows').blur();
+    click(100, 100);
+    type('99');
+    expect(onSheet()).toEqual([]);
+  });
+
+  it('puts a second one on the same sheet, and takes either off again', async () => {
+    await setup(method);
+    add();
+    fireEvent.click(screen.getByText('+ Second flowchart on this sheet'));
+    expect(document.querySelectorAll('.fig-thumb')).toHaveLength(3);
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'IV', 'V', 'VI', 'Fig. 3', 'Fig. 4']);
+    expect(q<HTMLInputElement>(document, '.fig-name input').value).toBe('3, 4');
+    // Two is as many as fit.
+    expect(screen.queryByText('+ Second flowchart on this sheet')).toBeNull();
+    // Each is described by itself.
+    const lower = within(screen.getByRole('region', { name: 'Fig. 4' }));
+    fireEvent.click(lower.getByText('+ Step'));
+    enter(lower.getByLabelText('Step VII follows'), 'V');
+    expect(inFlow().slice(0, 7)).toEqual(['I', 'II', 'III', 'IV', 'V', 'VI', 'VII']);
+    expect(heads()).toBe(5);
+    fireEvent.click(screen.getByLabelText('Remove Fig. 3 from this sheet'));
+    expect(inFlow()).toEqual(['IV', 'V', 'VI', 'VII', 'Fig. 3']);
+    key('z', { ctrlKey: true });
+    expect(inFlow()).toHaveLength(9);
+  });
+
+  it('can be the only figure, and is exported', async () => {
+    await setup({ ...method, incoming: null });
+    fireEvent.click(await screen.findByText('or start with a method flowchart'));
+    expect(inFlow()).toEqual(['I', 'II', 'III', 'Fig. 1']);
+    key('s', { ctrlKey: true });
+    await waitFor(() => expect(exportFigures).toHaveBeenCalled());
+    expect(exportFigures.mock.calls[0][0].doc.sheets[0].flow?.charts[0]).toHaveLength(3);
+    expect(store.saveDoc).toHaveBeenCalled();
+  });
+});

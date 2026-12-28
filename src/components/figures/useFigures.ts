@@ -101,14 +101,14 @@ export function useFigures(onSaveFailed: () => void) {
   const addRead = useCallback(
     (read: ReadSheet[]): number | null => {
       if (!read.length) return null;
-      const before = live.current.now;
+      const before = new Set(live.current.now.sheets.map((s) => s.id));
       const next = edit((d) =>
         addSheets(
           d,
           read.map((r) => r.sheet)
         )
       );
-      return next.sheets[before.sheets.length]?.id ?? null;
+      return next.sheets.find((s) => !before.has(s.id))?.id ?? null;
     },
     [edit]
   );

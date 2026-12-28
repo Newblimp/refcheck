@@ -51,8 +51,9 @@ export function loadFigures(): Promise<{ doc: FigDoc; sources: FigSource[] } | n
     for (const x of sources) if (!used.has(x.id)) s.delete(`src:${x.id}`);
     const kept = sources.filter((x) => used.has(x.id));
     const have = new Set(kept.map((x) => x.id));
-    // A sheet whose file did not make it to disk cannot be shown.
-    return { doc: { ...doc, sheets: doc.sheets.filter((x) => have.has(x.src)) }, sources: kept };
+    // A sheet whose file did not make it to disk cannot be shown; a flowchart has none.
+    const sheets = doc.sheets.filter((x) => x.flow || have.has(x.src));
+    return { doc: { ...doc, sheets }, sources: kept };
   });
 }
 

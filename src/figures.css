@@ -278,6 +278,122 @@
   padding: 0 6px 5px 60px;
 }
 
+/* The steps of a flowchart */
+.flow-join {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 12.5px;
+  gap: 10px;
+}
+.flow-notes {
+  color: var(--warn);
+  display: grid;
+  font-size: 12px;
+  gap: 4px;
+}
+.flow-steps {
+  list-style: none;
+}
+.flow-chart {
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+}
+.flow-chart:last-child {
+  border: 0;
+}
+.flow-title {
+  align-items: center;
+  display: flex;
+  font-size: 13px;
+  font-weight: 600;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.flow-title .fig-act {
+  opacity: 1;
+}
+.flow-more .file-btn {
+  white-space: normal;
+}
+.flow-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.flow-step {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.flow-step input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  flex-shrink: 0;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  padding: 4px 6px;
+  text-align: center;
+  width: 58px;
+}
+.flow-step .flow-sign {
+  font-weight: 600;
+}
+.flow-step .flow-after {
+  width: 72px;
+}
+.flow-after::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+.flow-step .bad,
+.flow-step [aria-invalid='true'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.flow-head {
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+.flow-head span {
+  text-align: center;
+  width: 58px;
+}
+.flow-head span + span {
+  width: 72px;
+}
+.flow-step:hover .fig-act,
+.flow-step:focus-within .fig-act {
+  opacity: 1;
+}
+.flow {
+  fill: none;
+  stroke: var(--ink);
+}
+.flow text {
+  fill: var(--ink);
+  font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+  pointer-events: none;
+  stroke: none;
+}
+.flow polygon {
+  fill: var(--ink);
+  stroke: none;
+}
+.flow rect {
+  cursor: pointer;
+  pointer-events: all;
+}
+.flow [data-step]:hover rect,
+.flow .on rect {
+  fill: var(--pick-bg);
+  stroke: var(--pick);
+}
+
 /* The tools */
 .fig-mid {
   display: flex;
@@ -568,6 +684,7 @@
   scrollbar-width: thin;
 }
 .fig-strip .file-btn {
+  padding: 6px 3px;
   white-space: normal;
 }
 .fig-thumb {
@@ -594,6 +711,11 @@
   display: block;
   overflow: hidden;
   width: 100%;
+}
+.fig-thumb-pic svg {
+  --ink: #000000;
+  display: block;
+  pointer-events: none;
 }
 .fig-thumb-pic canvas {
   display: block;

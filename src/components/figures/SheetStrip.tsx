@@ -1,5 +1,8 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
+import { sizeOn } from '../../logic/figures/autoPlace.ts';
+import { layoutFlow } from '../../logic/figures/flow.ts';
 import { renderSheet } from './engine.ts';
+import { FlowView } from './FlowView.tsx';
 import type { FigStrings } from '../../figureText.ts';
 import type { Sheet } from '../../logic/figures/model.ts';
 import type { FigSource } from './engine.ts';
@@ -15,6 +18,8 @@ interface ThumbProps {
   sheet: Sheet;
   source: FigSource | undefined;
   name: string;
+  /** Font size, for a flowchart. */
+  size: number;
   active: boolean;
   /** Signs the text describes here that are still to be placed; null = unknown. */
   open: number | null;
@@ -26,6 +31,11 @@ const Thumb = memo(function Thumb(p: ThumbProps) {
   const { t, sheet, source, name, active, open } = p;
   const host = useRef<HTMLSpanElement | null>(null);
   const card = useRef<HTMLDivElement | null>(null);
+  const flow = useMemo(
+    () => sheet.flow && layoutFlow({ ...sheet, flow: sheet.flow }, sizeOn(sheet, p.size)),
+    [sheet, p.size]
+  );
+  const marks = sheet.flow?.charts.flat().length ?? sheet.labels.length;
 
   useEffect(() => {
     const el = host.current;
@@ -72,12 +82,18 @@ const Thumb = memo(function Thumb(p: ThumbProps) {
           className="fig-thumb-pic"
           ref={host}
           style={{ aspectRatio: `${sheet.w} / ${sheet.h}` }}
-        />
+        >
+          {flow && (
+            <svg viewBox={`0 0 ${sheet.w} ${sheet.h}`}>
+              <FlowView layout={flow} />
+            </svg>
+          )}
+        </span>
         <span className="fig-thumb-name">
           {name}
           <span className="fig-thumb-n">
             {open === 0 && sheet.labels.length > 0 ? '✓ ' : ''}
-            {sheet.labels.length || ''}
+            {marks || ''}
           </span>
         </span>
       </button>
@@ -97,12 +113,14 @@ export interface SheetStripProps {
   t: FigStrings;
   sheets: Sheet[];
   sources: Map<string, FigSource>;
+  size: number;
   current: number | null;
   sheetName: (id: number) => string;
   open: Map<number, number | null>;
   onOpen: (id: number) => void;
   onRemove: (id: number) => void;
   onAdd: () => void;
+  onAddFlow: () => void;
 }
 
 /** The sheets, in the order they are exported. */
@@ -116,6 +134,7 @@ export const SheetStrip = memo(function SheetStrip(p: SheetStripProps) {
           sheet={s}
           source={p.sources.get(s.src)}
           name={p.sheetName(s.id)}
+          size={p.size}
           active={s.id === p.current}
           open={p.open.get(s.id) ?? null}
           onOpen={p.onOpen}
@@ -124,6 +143,9 @@ export const SheetStrip = memo(function SheetStrip(p: SheetStripProps) {
       ))}
       <button className="file-btn" onClick={p.onAdd}>
         + {p.t.addMore}
+      </button>
+      <button className="file-btn" onClick={p.onAddFlow} title={p.t.addFlowHint}>
+        + {p.t.addFlow}
       </button>
     </nav>
   );
