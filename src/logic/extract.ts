@@ -11,6 +11,7 @@ import {
 } from './constants.ts';
 import { stem } from './stem.ts';
 import { tokenize } from './tokenize.ts';
+import { isQuantity } from './quantity.ts';
 import { canonicalCumulativeTerms, cumKey } from './cumulative.ts';
 import { computeClaimGraph } from './claims.ts';
 import type { ClaimGraph, ClaimNumber, ClaimSpan, DepError } from './claims.ts';
@@ -143,6 +144,10 @@ export type Severity = 'warn' | 'ok';
 const isBracketed = (text: string, tok: Token): boolean =>
   text[tok.start - 1] === '[' || text[tok.end] === ']';
 
+/** A number that cannot be a sign, whatever word stands in front of it. */
+const isNoSign = (text: string, tok: Token): boolean =>
+  isBracketed(text, tok) || isQuantity(text, tok.start, tok.end);
+
 // Scanning regexes live at module scope: none of them depend on an argument, and
 // extractData runs twice per debounced keystroke, so rebuilding them per call was
 // pure waste. They carry the /g flag and are driven by exec loops, so every user
@@ -227,7 +232,7 @@ export function detectOrdStems(
   for (let i = 2; i < tokens.length; i++) {
     const t = tokens[i];
     if (!t || !isSignToken(t.word)) continue;
-    if (isBracketed(text, t)) continue;
+    if (isNoSign(text, t)) continue;
     if (isClaims && isClaimNumber(text, t)) continue;
     const p1 = tokens[i - 1],
       p2 = tokens[i - 2];
@@ -347,12 +352,13 @@ function findBareTerms({
       const spanKey = tStart * SPAN_KEY_STRIDE + tEnd;
       if (bareSpans.has(spanKey)) break;
       // Skip if immediately followed by a real sign token (a bracketed
-      // paragraph number is not a sign, so it does not satisfy the term)
+      // paragraph number or a quantity is not a sign, so it does not satisfy
+      // the term)
       const nxt = toks[i + 1];
       if (
         nxt &&
         isSignToken(nxt.word) &&
-        !isBracketed(text, nxt) &&
+        !isNoSign(text, nxt) &&
         !(isClaims && isClaimNumber(text, nxt))
       )
         break;
@@ -745,7 +751,7 @@ export function extractData(
   for (let i = 0; i < toks.length; i++) {
     const tok = toks[i];
     if (!tok || !isSignToken(tok.word)) continue;
-    if (isBracketed(text, tok)) continue; // [0012] — paragraph number, not a sign
+    if (isNoSign(text, tok)) continue; // [0012], 2.5 mm
     if (isClaims && isClaimNumber(text, tok)) {
       claimNums.push({ value: parseInt(tok.word, 10), start: tok.start, end: tok.end });
       continue;
@@ -797,6 +803,7 @@ export function extractData(
       const sign = nm[0];
       if (!isSignToken(sign)) continue;
       const start = rm.index + nm.index;
+      if (isQuantity(text, start, start + sign.length)) continue;
       if (!seenSigns.has(sign))
         collectOccurrence(
           sign,
