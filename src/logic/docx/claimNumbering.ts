@@ -20,7 +20,7 @@ import { startsWithClaimNumber, stripClaimNumber } from '../constants.ts';
 import type { Para } from './read.ts';
 
 /** `<w:numPr>…</w:numPr>`, self-closing or not — removing it un-lists a paragraph. */
-export const NUMPR_RE = /<w:numPr\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/w:numPr>)/g;
+const NUMPR_RE = /<w:numPr\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/w:numPr>)/g;
 
 /** Is this line a claim (i.e. does it open with a number)? */
 export const isClaimLine = startsWithClaimNumber;
@@ -65,7 +65,7 @@ export function claimListTemplate(paras: Para[]): Para | null {
 }
 
 /** The paragraph taken out of Word's list, for text that carries its own number or none. */
-function unlisted(para: Para): Para {
+export function unlisted(para: Para): Para {
   const src = {
     ...para.src,
     pPrXml: (para.src.pPrXml || '').replace(NUMPR_RE, ''),

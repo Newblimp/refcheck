@@ -8,41 +8,56 @@
 // to DO about each of those (rewrite a paragraph, clone one, delete one) is the
 // writer's job, not this module's.
 
-// Cell budget for the LCS table. Beyond this the diff falls back to positional
-// pairing: a 2000x2000 table is already 16MB and 4M iterations, which is not a
-// reasonable thing to do in a browser tab for a cosmetic alignment improvement.
-const MAX_LCS_CELLS = 4_000_000;
+import { bestPairs, commonPairs } from './pairs.ts';
 
-/** Longest common subsequence of two line arrays → aligned index pairs. */
-function lcsPairs(a: string[], b: string[]): [number, number][] {
+// Two lines sharing less than this many percent of their words are not the same
+// line edited, but one put in the place of the other.
+const MIN_SIMILAR = 50;
+// How many pairs of lines are compared word by word, at most.
+const MAX_COMPARED = 60_000;
+
+/** The words of a line with the characters each accounts for. */
+interface Bag {
+  words: Map<string, number>;
+  total: number;
+}
+
+function bag(line: string): Bag {
+  const words = new Map<string, number>();
+  let total = 0;
+  for (const word of line.split(/\s+/)) {
+    words.set(word, (words.get(word) ?? 0) + word.length);
+    total += word.length;
+  }
+  return { words, total };
+}
+
+/** How much of two lines is the same words, in percent. */
+function similarity(a: Bag, b: Bag): number {
+  let common = 0;
+  for (const [word, n] of b.words) common += Math.min(n, a.words.get(word) ?? 0);
+  return Math.round((200 * common) / (a.total + b.total || 1));
+}
+
+/**
+ * Which of these old lines became which new line, going by their words. Pairing by
+ * position alone moves every line below an insertion one paragraph up, and with it
+ * the footnotes and pictures the paragraphs hold.
+ */
+function similarPairs(a: string[], b: string[]): [number, number][] {
   const n = a.length,
     m = b.length;
-  const pairs: [number, number][] = [];
-  if (!n || !m) return pairs;
-  // Bounded: past this size the prefix/suffix trim in alignLines has already
-  // failed to reduce the problem, and a positional pairing is good enough.
-  if (n * m > MAX_LCS_CELLS) return pairs;
-  const dp = new Int32Array((n + 1) * (m + 1));
-  const w = m + 1;
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i * w + j] =
-        a[i] === b[j]
-          ? (dp[(i + 1) * w + (j + 1)] ?? 0) + 1
-          : Math.max(dp[(i + 1) * w + j] ?? 0, dp[i * w + (j + 1)] ?? 0);
-    }
-  }
-  let i = 0,
-    j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      pairs.push([i, j]);
-      i++;
-      j++;
-    } else if ((dp[(i + 1) * w + j] ?? 0) >= (dp[i * w + (j + 1)] ?? 0)) i++;
-    else j++;
-  }
-  return pairs;
+  // Lines are only compared near where they would stand if nothing had moved.
+  const near = Math.min(Math.abs(n - m) + 5, Math.floor(MAX_COMPARED / (2 * n || 1)));
+  const as = a.map(bag),
+    bs = b.map(bag);
+  return bestPairs(n, m, (i, j) => {
+    const x = as[i],
+      y = bs[j];
+    if (Math.abs(i - j) > near || !x?.total || !y?.total) return 0;
+    const s = similarity(x, y);
+    return s >= MIN_SIMILAR ? s : 0;
+  });
 }
 
 /** Which imported line became which edited line. */
@@ -91,18 +106,28 @@ export function alignLines(
   const bMid = kb.slice(lo, b.length - hi);
   if (!aMid.length && !bMid.length) return { map, head: [], insertAfter, tail: [] };
 
-  const anchors: [number, number][] = lcsPairs(aMid, bMid).map(([i, j]) => [i + lo, j + lo]);
-  // Walk anchor to anchor, pairing the lines in between positionally.
-  const blocks: [number, number, number, number][] = [];
-  let pi = lo,
-    pj = lo;
-  for (const [ai, bj] of anchors) {
-    blocks.push([pi, ai, pj, bj]);
-    map[ai] = bj;
-    pi = ai + 1;
-    pj = bj + 1;
-  }
-  blocks.push([pi, a.length - hi, pj, b.length - hi]);
+  // Walk anchor to anchor, leaving the blocks of lines in between: first those
+  // that did not change, then those that are recognisably still the same.
+  type Block = [a0: number, a1: number, b0: number, b1: number];
+  const between = ([a0, a1, b0, b1]: Block, pairs: [number, number][]): Block[] => {
+    const blocks: Block[] = [];
+    let pi = a0,
+      pj = b0;
+    for (const [i, j] of pairs) {
+      blocks.push([pi, a0 + i, pj, b0 + j]);
+      map[a0 + i] = b0 + j;
+      pi = a0 + i + 1;
+      pj = b0 + j + 1;
+    }
+    blocks.push([pi, a1, pj, b1]);
+    return blocks;
+  };
+  const blocks = between([lo, a.length - hi, lo, b.length - hi], commonPairs(aMid, bMid)).flatMap(
+    (block) => {
+      const [a0, a1, b0, b1] = block;
+      return between(block, similarPairs(ka.slice(a0, a1), kb.slice(b0, b1)));
+    }
+  );
 
   const head: string[] = [];
   const tail: string[] = [];
@@ -122,7 +147,8 @@ export function alignLines(
   for (const [a0, a1, b0, b1] of blocks) {
     let ai = a0,
       bj = b0;
-    // Pair line for line, but never pair a blank line with a real one. A spacer
+    // The rest was replaced: pair it line for line, but never pair a blank line
+    // with a real one. A spacer
     // paragraph between claims carries none of a claim's numbering or
     // indentation, so writing claim text into it strands that claim at a
     // different alignment from the rest — and deletes the paragraph that had

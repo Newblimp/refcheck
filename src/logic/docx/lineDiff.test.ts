@@ -33,6 +33,21 @@ describe('alignLines', () => {
     expect(map).toEqual([0, 2, 3]);
     expect(insertAfter.get(0)).toEqual(['2NEW']);
   });
+  it('knows an edited line by its words, wherever it now stands', () => {
+    const p = 'The housing 10 is made of steel and holds the shaft 12.';
+    const q = 'The cover 14 is screwed to the frame 16.';
+    // Split in two, and the next one edited as well: by position alone the second
+    // half would take the place of the line below it.
+    const split = ['The housing 10 is made of steel and', 'holds the shaft 12.', `${q} Tightly.`];
+    expect(alignLines([p, q], split)).toMatchObject({
+      map: [0, 2],
+      insertAfter: new Map([[0, [split[1]]]]),
+    });
+    // Deleted, and the next one edited.
+    expect(alignLines([p, q], [`${q} Tightly.`]).map).toEqual([null, 0]);
+    // Nothing in common: one line in the place of another.
+    expect(alignLines([p, q], ['Something else.', q]).map).toEqual([0, 1]);
+  });
   it('attaches an inserted middle line to the preceding line', () => {
     const { insertAfter } = alignLines(['a', 'b'], ['a', 'NEW', 'b']);
     expect([...insertAfter.values()].flat()).toContain('NEW');

@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { importPatentDoc, exportPatentDoc } from '../importDoc.ts';
 import { documentXmlOf } from './write.ts';
+import { readDocx } from './read.ts';
 import { makeDocx, para, xmlFault } from './fixture.ts';
 
 /** A seeded generator, so a failure is the same failure on the next run. */
@@ -13,6 +14,14 @@ const random = (seed: number) => () =>
 
 const H = (text: string) => para(text, { style: 'Heading1' });
 const PAGE_BREAK = '<w:r><w:br w:type="page"/></w:r>';
+/** What a paragraph can hold that the buffer does not show, each with a name of its own. */
+const unseen = (i: number) => [
+  `<w:r><w:drawing><wp:docPr id="${i}"/></w:drawing></w:r>`,
+  `<m:oMath><m:r><m:t>x=${i}</m:t></m:r></m:oMath>`,
+  `<w:r><w:footnoteReference w:id="${i}"/></w:r>`,
+  `<w:bookmarkStart w:id="${i}" w:name="_Ref${i}"/><w:bookmarkEnd w:id="${i}"/>`,
+  `<w:r><w:sym w:font="Symbol" w:char="F0${10 + i}"/></w:r>`,
+];
 const table = (cells: string[]) =>
   `<w:tbl><w:tr>${cells.map((c) => `<w:tc>${c}</w:tc>`).join('')}</w:tr></w:tbl>`;
 
@@ -30,19 +39,23 @@ function run(kind: Kind, seed: number) {
   const below = (n: number) => Math.floor(rnd() * n);
 
   const source: string[] = [];
+  /** line → the thing its paragraph holds */
+  const holds = new Map<string, string>();
   const n = 2 + below(6);
   for (let i = 0; i < n; i++) {
     const text = `Paragraph ${i} with sign ${below(50)}.`;
     // Each has formatting of its own, which only a paragraph left alone keeps.
     const own = `<w:pPr>${kind === 'list' ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}<w:ind w:left="${i}"/></w:pPr>`;
     const run = `<w:r><w:t>${kind === 'typed' ? `${i + 1}. ` : ''}Para</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>${text.slice(4)}</w:t></w:r>`;
+    const thing = rnd() < 0.5 ? (unseen(i)[below(5)] ?? '') : '';
+    holds.set(text, thing);
     const at = rnd();
     if (kind === 'prose' && at < 0.2)
       source.push(table([para(`Cell ${i}a`), para(`Cell ${i}b`) + para(`Cell ${i}c`)]));
     else if (at < 0.3) source.push('<w:p/>');
     // A page break at either end of the section, where the buffer does not show it.
     source.push(
-      `<w:p>${own}${i === 0 && at > 0.7 ? PAGE_BREAK : ''}${run}${i === n - 1 ? PAGE_BREAK : ''}</w:p>`
+      `<w:p>${own}${i === 0 && at > 0.7 ? PAGE_BREAK : ''}${run}${thing}${i === n - 1 ? PAGE_BREAK : ''}</w:p>`
     );
   }
   const claims = kind !== 'prose';
@@ -63,8 +76,14 @@ function run(kind: Kind, seed: number) {
     if (op === 0) lines.splice(at, 0, `New text ${e} (3).`);
     else if (op === 1 && lines.length > 1) edited.add(lines.splice(at, 1)[0] ?? '');
     else if (op === 2 && lines[at]?.trim()) {
-      edited.add(lines[at]);
-      lines[at] += ' Edited.';
+      const was = lines[at];
+      edited.add(was);
+      const now = [
+        `${was} Edited.`,
+        was.replace(' with', ', new,\nwith'),
+        was.replace(/n \d+/, 'n 99'),
+      ];
+      lines.splice(at, 1, ...(now[below(3)] ?? '').split('\n'));
     } else if (op === 3) lines.splice(at, 0, `9. A new claim ${e} (4).`);
   }
   // Renumbering is what a drafter does next, and changes every line below.
@@ -79,13 +98,20 @@ function run(kind: Kind, seed: number) {
     refList: '',
   });
   const again = importPatentDoc(out.bytes).split;
-  return { imported, out, text, again: claims ? again.claims : again.description, edited };
+  return {
+    imported,
+    out,
+    text,
+    again: claims ? again.claims : again.description,
+    edited,
+    holds,
+  };
 }
 
 describe('random edits survive the round trip', () => {
   it.each(['prose', 'typed', 'list'] as const)('%s', (kind) => {
     for (let seed = 1; seed <= 150; seed++) {
-      const { imported, out, text, again, edited } = run(kind, seed);
+      const { imported, out, text, again, edited, holds } = run(kind, seed);
       const xml = documentXmlOf(out.bytes);
       const where = `${kind}, seed ${seed}`;
       expect(shown(again, kind), where).toEqual(shown(text, kind));
@@ -99,6 +125,16 @@ describe('random edits survive the round trip', () => {
         const line = p.text.trim();
         if (!line || edited.has(line) || (kind === 'typed' && !now.includes(line))) continue;
         expect(xml, where).toContain(imported.doc.documentXml.slice(p.src.xmlStart, p.src.xmlEnd));
+      }
+      // What the buffer does not show is still where it was, for as long as its
+      // paragraph has text: in either half of one that was split, and for a picture
+      // or an equation even when all the text is gone.
+      const paras = readDocx(out.bytes).paragraphs;
+      for (const [line, thing] of holds) {
+        const id = /^Paragraph \d+/.exec(line)?.[0] ?? '';
+        const host = paras.find((p) => p.text.includes(id));
+        if (host?.text.includes('sign')) expect(host.src.xml, where).toContain(thing);
+        else if (host || /drawing|oMath/.test(thing)) expect(xml, where).toContain(thing);
       }
       // ...and the check that runs in the app agrees, without crying wolf.
       expect(out, where).toMatchObject({ verified: true, diffs: [] });

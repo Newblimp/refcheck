@@ -133,7 +133,7 @@ const en = {
   expBtn: 'Export .docx',
   expFresh: 'Export .docx (new file)',
   expTitleRound:
-    'Writes your edits back into the imported file; only changed paragraphs are rewritten',
+    'Writes your edits back into the imported file; everything else in it stays as it is',
   expTitleFresh: 'No imported file in this session — generates a new .docx from the two buffers',
   expRefNoSection:
     'Exported — but your reference list was not written back: the imported file has no reference-sign section to update.',
@@ -150,6 +150,8 @@ const en = {
   expTouched: 'Something you did not edit was changed as well.',
   expRenumbered: (r: RenumberedClaim) =>
     `Exported — but Word numbers these claims itself: your claim ${r.typed} is claim ${r.word} there. Please check the references to it.`,
+  expNotesLost: (n: number) =>
+    `Exported — ${n} footnote${n === 1 ? '' : 's'} or comment${n === 1 ? '' : 's'} went with paragraphs you deleted.`,
   storageFull:
     'This text is too large to save in the browser — it will not survive a refresh. Export to .docx to keep it.',
   dismiss: 'Dismiss',
@@ -302,7 +304,7 @@ const de: Strings = {
   expBtn: '.docx exportieren',
   expFresh: '.docx exportieren (neue Datei)',
   expTitleRound:
-    'Schreibt die Änderungen in die importierte Datei zurück; nur geänderte Absätze werden neu geschrieben',
+    'Schreibt die Änderungen in die importierte Datei zurück; alles Übrige darin bleibt, wie es ist',
   expTitleFresh:
     'Keine importierte Datei in dieser Sitzung — erzeugt eine neue .docx aus beiden Feldern',
   expRefNoSection:
@@ -320,6 +322,8 @@ const de: Strings = {
   expTouched: 'Dabei wurde auch etwas geändert, das Sie nicht bearbeitet haben.',
   expRenumbered: (r) =>
     `Exportiert — Word nummeriert diese Ansprüche jedoch selbst: Ihr Anspruch ${r.typed} ist dort Anspruch ${r.word}. Bitte die Rückbezüge darauf prüfen.`,
+  expNotesLost: (n) =>
+    `Exportiert — mit gelöschten Absätzen ${n === 1 ? 'entfiel eine Fußnote oder ein Kommentar' : `entfielen ${n} Fußnoten oder Kommentare`}.`,
   storageFull:
     'Dieser Text ist zu groß zum Speichern im Browser — er überlebt keinen Neuladen. Zum Sichern als .docx exportieren.',
   dismiss: 'Schließen',

@@ -220,11 +220,12 @@ export function useDocumentIO({ t, lang, buffers, apply, onFigures }: DocumentIO
       setReport({ kind: 'error', messageKey: 'expErrFailed' });
       return;
     }
-    const { bytes, verified, diffs, verifyError, renumbered, refList } = result;
+    const { bytes, verified, diffs, verifyError, renumbered, notesLost, refList } = result;
     const notes: BannerWarning[] = [];
     if (diffs[0]) notes.push({ key: 'expDiffAt', arg: diffs[0] });
     if (verifyError === 'touched') notes.push({ key: 'expTouched' });
     if (renumbered) notes.push({ key: 'expRenumbered', arg: renumbered });
+    if (notesLost) notes.push({ key: 'expNotesLost', arg: notesLost });
     const skipped = REF_SKIPPED[refList];
     if (skipped) notes.push({ key: skipped });
     // Reading the file back did not reproduce the buffers. It is still handed

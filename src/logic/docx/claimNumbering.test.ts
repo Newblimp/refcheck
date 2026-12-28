@@ -3,12 +3,12 @@
 // is where the reasoning actually lives.
 import { describe, it, expect } from 'vitest';
 import {
-  NUMPR_RE,
   isClaimLine,
   claimKey,
   stripAutoNumber,
   claimListTemplate,
   conformClaim,
+  unlisted,
 } from './claimNumbering.ts';
 import type { Para, ParaSrc } from './read.ts';
 
@@ -21,11 +21,9 @@ type ParaBase = Omit<ParaOver, 'src'>;
 
 const p = (over: ParaOver = {}): Para => ({
   text: '',
-  style: '',
   numbered: false,
   numId: null,
   ilvl: 0,
-  bold: false,
   inTable: false,
   endsCell: false,
   ...(over as ParaBase),
@@ -33,7 +31,8 @@ const p = (over: ParaOver = {}): Para => ({
     xmlStart: 0,
     xmlEnd: 0,
     pPrXml: '',
-    rPrXml: '',
+    xml: '',
+    pieces: [],
     pAttrs: '',
     synthesizedPrefix: '',
     ...(over.src ?? {}),
@@ -155,11 +154,12 @@ describe('claimKey', () => {
   });
 });
 
-describe('NUMPR_RE', () => {
+describe('unlisted', () => {
   it('removes both the long and the self-closing form', () => {
-    expect(`<w:pPr>${NUMPR}<w:ind w:left="720"/></w:pPr>`.replace(NUMPR_RE, '')).toBe(
+    const without = (pPrXml: string) => unlisted(p({ numbered: true, src: { pPrXml } })).src.pPrXml;
+    expect(without(`<w:pPr>${NUMPR}<w:ind w:left="720"/></w:pPr>`)).toBe(
       '<w:pPr><w:ind w:left="720"/></w:pPr>'
     );
-    expect('<w:pPr><w:numPr/></w:pPr>'.replace(NUMPR_RE, '')).toBe('<w:pPr></w:pPr>');
+    expect(without('<w:pPr><w:numPr/></w:pPr>')).toBe('<w:pPr></w:pPr>');
   });
 });

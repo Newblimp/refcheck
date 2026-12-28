@@ -9,7 +9,8 @@
 //     word/document.xml excludes them for free
 //   • text boxes (<w:txbxContent>) — these ARE inline in document.xml, so they
 //     are skipped explicitly
-//   • deleted text (<w:delText>) — tracked-change deletions; insertions live in
+//   • tracked changes as they were: deleted text, the place text was moved away
+//     from, and the formatting a paragraph or run had before. Insertions live in
 //     ordinary <w:t> and are kept, giving an "all changes accepted" view
 //
 // Parsing is a hand-rolled tag scanner rather than DOMParser: the logic tests run
@@ -19,18 +20,35 @@
 import { unzipSync, strFromU8 } from 'fflate';
 
 /**
- * Provenance handle. Written here, read only by ./write.ts — the splitter and
- * the UI never look inside it.
+ * One piece of a paragraph's text and the markup that holds it: a `<w:t>`, or an
+ * element standing for a character (`<w:br/>`, `<w:tab/>`, the two hyphens).
+ */
+export interface TextPiece {
+  text: string;
+  /** Span of the element, counted from the start of the paragraph. */
+  start: number;
+  end: number;
+  /** The `<w:rPr>…</w:rPr>` of its run, or ''. */
+  rPrXml: string;
+  /** True for an element standing for a character. */
+  element: boolean;
+}
+
+/**
+ * Provenance handle. Written here, read only by the writer's side of this
+ * folder — the splitter and the UI never look inside it.
  */
 export interface ParaSrc {
   /** Offset of `<w:p …>` in document.xml. */
   xmlStart: number;
   /** Offset just past `</w:p>`. */
   xmlEnd: number;
+  /** The paragraph as it stands in the file. */
+  xml: string;
+  /** Its text, piece by piece. Everything between them the buffer cannot show. */
+  pieces: TextPiece[];
   /** The paragraph's `<w:pPr>…</w:pPr>`, or ''. */
   pPrXml: string;
-  /** First run's `<w:rPr>…</w:rPr>`, or ''. */
-  rPrXml: string;
   /** Attributes on the `<w:p>` tag. */
   pAttrs: string;
   /** Claim number we injected, or ''. */
@@ -41,16 +59,12 @@ export interface ParaSrc {
 export interface Para {
   /** Flattened paragraph text (no trailing newline). */
   text: string;
-  /** w:pStyle value, e.g. 'Heading1' ('' if none). */
-  style: string;
   /** Carries <w:numPr> (Word auto-numbering). */
   numbered: boolean;
   /** Auto-numbering list id. */
   numId: number | null;
   /** Auto-numbering level. */
   ilvl: number;
-  /** Every run in the paragraph is bold. */
-  bold: boolean;
   /** Sits inside a `<w:tbl>` (one paragraph per cell). */
   inTable: boolean;
   /** The last paragraph of a table cell, which the file cannot do without. */
@@ -107,24 +121,38 @@ const attr = (attrs: string, name: string): string | null => {
 // Matches one XML tag: name, attributes, self-closing flag.
 const TAG_RE = /<(\/?)([A-Za-z0-9:_.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
 
+// Subtrees that hold no text of the document as it reads now. Tracked changes
+// keep what was there before in ordinary markup: moved text stands in a <w:t> in
+// both places, and the old formatting is a complete <w:pPr>/<w:rPr> inside the new.
+const SKIPPED = new Set(['w:txbxContent', 'w:del', 'w:moveFrom', 'w:pPrChange', 'w:rPrChange']);
+
+// Word writes these as elements rather than characters. docx/paraXml.ts maps the
+// characters back to the elements, so the pair round-trips. Dropping the hyphens
+// used to glue the halves of a hyphenated term together in the buffer
+// ("cross‑section" arrived as "crosssection").
+const CHAR_ELEMENTS: Record<string, string> = {
+  'w:tab': '\t',
+  'w:br': '\n',
+  'w:cr': '\n',
+  'w:noBreakHyphen': '\u2011',
+  'w:softHyphen': '\u00AD',
+};
+
 /**
  * Parse word/document.xml into the paragraph model. Pure — no DOM, no zip.
  */
 export function docxXmlToParagraphs(xml: string): Para[] {
   const paras: Para[] = [];
   let p: Para | null = null; // paragraph under construction
-  let chunks: string[] | null = null; // text pieces of the current paragraph
-  let skipDepth = 0; // inside <w:txbxContent> / <w:del> → ignore content
+  let skipDepth = 0; // inside one of SKIPPED → ignore content
   let skipTag: string | null = null; // which tag opened the skip
-  let inT = false; // inside <w:t>
-  let tStart = 0; // where the current <w:t> body began
+  let tFrom = -1; // where the current <w:t> began, -1 outside one
+  let tBody = 0; // where its text began
   let inPPr = 0; // inside <w:pPr> (paragraph-level props)
   let pPrStart = -1;
   let runDepth = 0; // inside <w:r>
   let rPrStart = -1;
-  let runCount = 0,
-    boldRuns = 0,
-    curRunBold = false;
+  let rPrXml = ''; // formatting of the current run
   // Table nesting depth. A reference-sign list is often laid out as a two-column
   // table, and each CELL is its own <w:p> — so the list flattens to alternating
   // "10" / "device" lines. Rewriting those from edited text would move sign and
@@ -139,6 +167,8 @@ export function docxXmlToParagraphs(xml: string): Para[] {
     const [full = '', close, name = '', attrs = '', selfClose] = m;
     const isClose = close === '/';
     const isSelf = selfClose === '/';
+    const start = m.index;
+    const end = start + full.length;
 
     // ── skipped subtrees ────────────────────────────────────────────────────
     if (skipDepth > 0) {
@@ -149,7 +179,7 @@ export function docxXmlToParagraphs(xml: string): Para[] {
       }
       continue;
     }
-    if (!isClose && !isSelf && (name === 'w:txbxContent' || name === 'w:del')) {
+    if (!isClose && !isSelf && SKIPPED.has(name)) {
       skipDepth = 1;
       skipTag = name;
       continue;
@@ -165,81 +195,25 @@ export function docxXmlToParagraphs(xml: string): Para[] {
         if (isClose && last) last.endsCell = true;
         break;
       }
-      case 'w:p': {
-        if (isSelf) {
-          // <w:p/> — an empty paragraph still occupies a line
-          paras.push(
-            makePara(
-              '',
-              '',
-              false,
-              null,
-              0,
-              false,
-              {
-                xmlStart: m.index,
-                xmlEnd: m.index + full.length,
-                pPrXml: '',
-                rPrXml: '',
-                pAttrs: attrs,
-                synthesizedPrefix: '',
-              },
-              tblDepth > 0
-            )
-          );
-          break;
+      case 'w:p':
+        if (!isClose) {
+          p = emptyPara(start, attrs, tblDepth > 0);
+          pPrStart = -1;
         }
-        if (isClose) {
-          // `p` and `chunks` are opened and cleared together, so the second
-          // test is free at runtime — it states the invariant rather than
-          // leaving a reader (or the type checker) to infer it.
-          if (p && chunks) {
-            p.text = chunks.join('');
-            p.bold = runCount > 0 && boldRuns === runCount;
-            p.src.xmlEnd = m.index + full.length;
-            paras.push(p);
-          }
+        // <w:p/> — an empty paragraph still occupies a line
+        if (p && (isClose || isSelf)) {
+          p.text = p.src.pieces.map((piece) => piece.text).join('');
+          p.src.xmlEnd = end;
+          p.src.xml = xml.slice(p.src.xmlStart, end);
+          paras.push(p);
           p = null;
-          chunks = null;
-          pPrStart = -1;
-          runCount = 0;
-          boldRuns = 0;
-        } else {
-          p = makePara(
-            '',
-            '',
-            false,
-            null,
-            0,
-            false,
-            {
-              xmlStart: m.index,
-              xmlEnd: -1,
-              pPrXml: '',
-              rPrXml: '',
-              pAttrs: attrs,
-              synthesizedPrefix: '',
-            },
-            tblDepth > 0
-          );
-          chunks = [];
-          runCount = 0;
-          boldRuns = 0;
-          pPrStart = -1;
         }
         break;
-      }
       case 'w:pPr':
-        if (isClose) {
-          inPPr--;
-          if (p && pPrStart >= 0) p.src.pPrXml = xml.slice(pPrStart, m.index + full.length);
-        } else if (!isSelf) {
-          inPPr++;
-          if (pPrStart < 0) pPrStart = m.index;
-        }
-        break;
-      case 'w:pStyle':
-        if (p && inPPr > 0) p.style = attr(attrs, 'w:val') || '';
+        if (isClose) inPPr--;
+        else if (!isSelf) inPPr++;
+        if (!isClose && pPrStart < 0) pPrStart = start;
+        if (p && !p.src.pPrXml && (isClose || isSelf)) p.src.pPrXml = xml.slice(pPrStart, end);
         break;
       case 'w:numPr':
         if (p && inPPr > 0 && !isClose) p.numbered = true;
@@ -257,79 +231,64 @@ export function docxXmlToParagraphs(xml: string): Para[] {
         }
         break;
       case 'w:r':
-        if (isClose) {
-          runDepth--;
-          if (curRunBold) boldRuns++;
-          curRunBold = false;
-        } else if (!isSelf) {
+        if (isClose) runDepth--;
+        else if (!isSelf) {
           runDepth++;
-          runCount++;
-          curRunBold = false;
+          rPrXml = '';
         }
         break;
       case 'w:rPr':
-        // Remember the FIRST run's formatting; export reuses it when a
-        // paragraph has to be rebuilt.
-        if (!isClose && !isSelf && runDepth > 0 && p && !p.src.rPrXml) rPrStart = m.index;
-        else if (isClose && rPrStart >= 0 && p && !p.src.rPrXml) {
-          p.src.rPrXml = xml.slice(rPrStart, m.index + full.length);
-          rPrStart = -1;
-        }
-        break;
-      case 'w:b':
-        if (runDepth > 0 && !isClose) {
-          // <w:b w:val="0"/> switches bold OFF
-          const v = attr(attrs, 'w:val');
-          curRunBold = v !== '0' && v !== 'false';
-        }
+        // The paragraph mark has an <w:rPr> too, inside <w:pPr> and no run.
+        if (runDepth <= 0) break;
+        if (isClose) rPrXml = xml.slice(rPrStart, end);
+        else if (!isSelf) rPrStart = start;
         break;
       case 'w:t':
-        if (isSelf) break;
-        if (isClose) {
-          if (inT && chunks) chunks.push(decodeXml(xml.slice(tStart, m.index)));
-          inT = false;
-        } else {
-          inT = true;
-          tStart = m.index + full.length;
+        if (!isClose) {
+          tFrom = isSelf ? -1 : start;
+          tBody = end;
+        } else if (p && tFrom >= 0) {
+          p.src.pieces.push({
+            text: decodeXml(xml.slice(tBody, start)),
+            start: tFrom - p.src.xmlStart,
+            end: end - p.src.xmlStart,
+            rPrXml,
+            element: false,
+          });
+          tFrom = -1;
         }
         break;
-      case 'w:tab':
-        if (chunks && runDepth > 0) chunks.push('\t');
-        break;
-      case 'w:br':
-      case 'w:cr':
-        if (chunks) chunks.push('\n');
-        break;
-      // Word writes these two as elements rather than characters. Dropping them
-      // used to glue the halves of a hyphenated term together in the buffer
-      // ("cross‑section" arrived as "crosssection"), which both breaks term
-      // matching and — the moment that paragraph is edited — silently deletes
-      // the hyphen from the exported file. docx/write.ts maps the characters
-      // back to the elements, so the pair round-trips.
-      case 'w:noBreakHyphen':
-        if (chunks && runDepth > 0) chunks.push('\u2011');
-        break;
-      case 'w:softHyphen':
-        if (chunks && runDepth > 0) chunks.push('\u00AD');
-        break;
-      default:
-        break;
+      default: {
+        // Outside a run <w:tab/> is a tab STOP, a paragraph property.
+        const char = CHAR_ELEMENTS[name];
+        if (char === undefined || !p || runDepth <= 0) break;
+        const { pieces, xmlStart } = p.src;
+        const last = pieces[pieces.length - 1];
+        if (!isClose)
+          pieces.push({
+            text: char,
+            start: start - xmlStart,
+            end: end - xmlStart,
+            rPrXml,
+            element: true,
+          });
+        else if (last?.element) last.end = end - xmlStart; // <w:br></w:br>
+      }
     }
   }
   return paras;
 }
 
-function makePara(
-  text: string,
-  style: string,
-  numbered: boolean,
-  numId: number | null,
-  ilvl: number,
-  bold: boolean,
-  src: ParaSrc,
-  inTable = false
-): Para {
-  return { text, style, numbered, numId, ilvl, bold, inTable, endsCell: false, src };
+function emptyPara(xmlStart: number, pAttrs: string, inTable: boolean): Para {
+  return {
+    text: '',
+    numbered: false,
+    numId: null,
+    ilvl: 0,
+    inTable,
+    endsCell: false,
+    src: { xmlStart, xmlEnd: -1, xml: '', pieces: [], pPrXml: '', pAttrs, synthesizedPrefix: '' },
+  };
 }
 
 /** True for the Office Open XML magic bytes (a ZIP local file header). */

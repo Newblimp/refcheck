@@ -175,6 +175,16 @@ describe('verifyExport — catches what it should', () => {
     expect(r).toEqual({ ok: false, diffs: [], error: 'touched' });
   });
 
+  it('a picture that is missing from a paragraph somebody did edit', () => {
+    const body = (picture: string, sign: string) =>
+      H('DETAILED DESCRIPTION') + `<w:p><w:r><w:t>The device ${sign}.</w:t></w:r>${picture}</w:p>`;
+    const source = load(body('<w:r><w:drawing/></w:r>', '10'));
+    const now = { description: 'The device 12.', claims: '' };
+    const check = (picture: string) => verifyExport(makeDocx(body(picture, '12')), now, source);
+    expect(check('<w:r><w:drawing/></w:r>').ok).toBe(true);
+    expect(check('')).toEqual({ ok: false, diffs: [], error: 'touched' });
+  });
+
   it('reports an unreadable file rather than passing it as fine', () => {
     const r = verifyExport(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]), {
       description: '',

@@ -449,3 +449,76 @@ describe('what the buffer does not show', () => {
     expect(out).toMatchObject({ verified: true, diffs: [] });
   });
 });
+
+const LONG = 'the cover 14, the shaft 16 and the bearing 18 in a frame 20. '.repeat(6);
+
+describe('what a paragraph holds besides text', () => {
+  const r = (content: string) => `<w:r>${content}</w:r>`;
+  const PICTURE = r('<w:drawing><wp:docPr id="1"/></w:drawing>');
+  const NOTE = r('<w:footnoteReference w:id="2"/>');
+  const p = (...runs: string[]) => `<w:p>${runs.join('')}</w:p>`;
+  const t = (text: string) => r(`<w:t xml:space="preserve">${text}</w:t>`);
+
+  const edit = (body: string, change: (description: string) => string) => {
+    const imported = importPatentDoc(makeDocx(DESC(body)));
+    const { description, claims } = imported.split;
+    const out = exportPatentDoc(imported, { description: change(description), claims });
+    const xml = documentXmlOf(out.bytes);
+    expect(xmlFault(xml)).toBe('');
+    return { out, xml };
+  };
+
+  it('stays when its text is edited', () => {
+    const body = p(t('The device 10'), NOTE, t(' has a housing 12.'), PICTURE);
+    const { out, xml } = edit(body, (d) => d.replace('12', '14'));
+    expect(xml).toContain(body.replace('12', '14'));
+    expect(out).toMatchObject({ verified: true, notesLost: undefined });
+  });
+
+  it('stays when the blank line that stands for a picture is deleted', () => {
+    const body = para('The device 10.') + p(PICTURE) + para('The cover 12.');
+    const { out, xml } = edit(body, (d) => d.replace('\n\n', '\n'));
+    expect(xml).toContain(p(PICTURE));
+    expect(out).toMatchObject({ verified: true, diffs: [] });
+  });
+
+  it('stays, without a number or the text, when its paragraph is deleted', () => {
+    const num = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+    const body = para('The device 10.') + p(`<w:pPr>${num}</w:pPr>`, t('Gone.'), PICTURE);
+    const { out, xml } = edit(body, () => 'The device 10.');
+    expect(xml).toContain(PICTURE);
+    expect(xml).not.toMatch(/Gone|numPr/);
+    expect(out.verified).toBe(true);
+  });
+
+  it('is reported when it is a footnote and goes with a deleted paragraph', () => {
+    const body = para('The device 10.') + p(t('Gone.'), NOTE);
+    const { out } = edit(body, () => 'The device 10.');
+    expect(out).toMatchObject({ verified: true, notesLost: 1 });
+  });
+
+  it('stays with its own text when the paragraph above is split and both are edited', () => {
+    const body =
+      para('The device 10 has a housing 12 and a cover 14.') + p(t('The shaft 16 turns.'), NOTE);
+    const { xml } = edit(
+      body,
+      () => 'The device 10 has a housing 12\nand a cover 14.\nThe shaft 18 turns.'
+    );
+    expect(xml).toContain(p(t('The shaft 18 turns.'), NOTE));
+  });
+});
+
+it('exports a document in which every paragraph changed in good time', () => {
+  // Applied one by one, each splice copied the whole document: 4 s for this one.
+  const body = DESC(
+    Array.from({ length: 3000 }, (_, i) =>
+      para(`Paragraph ${i}: the housing 12 holds ${LONG}`)
+    ).join('')
+  );
+  const imported = importPatentDoc(makeDocx(body));
+  const { description, claims } = imported.split;
+  const t0 = performance.now();
+  const out = exportPatentDoc(imported, { description: description.replace(/12/g, '14'), claims });
+  expect(out.verified).toBe(true);
+  expect(performance.now() - t0).toBeLessThan(4000);
+});

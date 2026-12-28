@@ -48,6 +48,8 @@ export interface ExportResult {
   verifyError?: string;
   /** Word will show a claim under another number than the buffer does. */
   renumbered?: Renumbered;
+  /** Footnotes, endnotes and comments that went with deleted paragraphs. */
+  notesLost?: number;
   refList: RefListStatus;
 }
 
@@ -117,6 +119,7 @@ export function exportPatentDoc(
       diffs: check.diffs,
       verifyError: check.error,
       renumbered: check.renumbered,
+      notesLost: check.notesLost,
       refList: refListStatus,
     };
   }

@@ -14,8 +14,9 @@
 //   1. The text. Every section reads as its buffer does, except for
 //        • blank lines at the edges of a section, which the importer trims
 //        • a blank line the buffer need not show: a table cell that was emptied and
-//          cannot be removed, or a page break inside a paragraph, trimmed off the
-//          edge of the section until something was added in front of it
+//          cannot be removed, a paragraph that stays for the picture in it, or a
+//          page break inside a paragraph, trimmed off the edge of the section until
+//          something was added in front of it
 //        • WHICH number a claim has, when the claims are a Word list. Word owns
 //          the numbering there, so the file does not hold the numbers the buffer
 //          shows. That a line IS a claim, or is not, must still agree: ignoring
@@ -25,7 +26,10 @@
 //          so it is reported apart (`renumbered`)
 //   2. Everything else. Given the source document, a paragraph whose text the
 //      user left alone, and all that surrounds the sections, must come back byte
-//      for byte. The text cannot show this: bold turned plain reads the same
+//      for byte. The text cannot show this: bold turned plain reads the same. No
+//      picture, equation or section break may be missing anywhere. Footnotes and
+//      comments go with a paragraph that is deleted, and how many did is reported
+//      (`notesLost`), as the buffer never showed that there were any
 //
 // Anything else is a real difference and is reported.
 
@@ -34,6 +38,7 @@ import { splitPatentDoc } from '../docSplit.ts';
 import { blankEdges, bufferLines } from '../blankEdges.ts';
 import { alignLines } from './lineDiff.ts';
 import { claimKey, claimListTemplate, isClaimLine } from './claimNumbering.ts';
+import { heldIn, mustStay, notesIn } from './paraXml.ts';
 import { stripInvalidXmlChars } from './xmlText.ts';
 import { stripClaimNumber } from '../constants.ts';
 import type { Para, PatentDoc } from './read.ts';
@@ -69,6 +74,8 @@ export interface VerifyResult {
    */
   error?: string;
   renumbered?: Renumbered;
+  /** Footnotes, endnotes and comments that went with deleted paragraphs. */
+  notesLost?: number;
 }
 
 /** What the user sees. A missing `refList` was not written, so it is not checked. */
@@ -222,7 +229,7 @@ export function verifyExport(
 
     const optional = (j: number): boolean => {
       const para = paraAt(j);
-      return !!para && (para.inTable || !isBlank(para.text));
+      return !!para && (para.inTable || mustStay(para) || !isBlank(para.text));
     };
 
     const { at, diff } = walk(want, got, optional, same);
@@ -246,13 +253,17 @@ export function verifyExport(
       s.claimsParas,
       buffers.refList === undefined ? [] : s.signListParas,
     ];
-    touched ||= shell(source, sections(source)) !== shell(file, sections(file));
+    touched ||=
+      shell(source, sections(source)) !== shell(file, sections(file)) ||
+      heldIn(source.doc.documentXml) !== heldIn(file.doc.documentXml);
   }
+  const notesLost = source ? notesIn(source.doc.documentXml) - notesIn(file.doc.documentXml) : 0;
 
   return {
     ok: !diffs.length && !touched,
     diffs,
     ...(touched && { error: 'touched' }),
     ...(renumbered && { renumbered }),
+    ...(notesLost && { notesLost }),
   };
 }

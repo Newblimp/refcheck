@@ -5,31 +5,26 @@
 //
 // The shape of the job: a buffer edit is turned into a list of SPLICES into
 // word/document.xml — {xmlStart, xmlEnd, xml} — which are then applied
-// back-to-front so earlier offsets stay valid. Three neighbours do the thinking:
+// together. Three neighbours do the thinking:
 //
 //   lineDiff.ts        which old line became which new line
 //   claimNumbering.ts  where a claim's number belongs in the exported file
-//   xmlText.ts         what may legally be written inside a <w:t>
-//
-// The honest limitation: import flattens runs to plain text, so a rewritten
-// paragraph collapses to a single run carrying the first original run's
-// formatting. A paragraph with one bold word mid-sentence loses that bold — but
-// only if it was edited. Unchanged paragraphs are untouched, and typical
-// corrections ("12" → "14", fixing an article) touch a handful of paragraphs.
+//   paraXml.ts         how a paragraph takes new text without losing what else it
+//                      holds
 
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
 import { bufferLines } from '../blankEdges.ts';
 import { DocxError } from './read.ts';
 import type { Para, PatentDoc } from './read.ts';
 import { alignLines } from './lineDiff.ts';
-import { xmlText } from './xmlText.ts';
+import { applyCuts, editParagraph, fileText, mustStay, newParagraph, runFor } from './paraXml.ts';
 import {
-  NUMPR_RE,
   claimKey,
   isClaimLine,
   stripAutoNumber,
   claimListTemplate,
   conformClaim,
+  unlisted,
 } from './claimNumbering.ts';
 
 export { alignLines };
@@ -58,44 +53,7 @@ export interface NewSection {
   text?: string;
 }
 
-// ── paragraph XML ────────────────────────────────────────────────────────────
-
-// Word expresses a line break, a tab and the two special hyphens structurally
-// rather than as characters, so those characters in the buffer have to become
-// elements again. This is the exact inverse of what read.ts does for <w:br/>,
-// <w:tab/>, <w:noBreakHyphen/> and <w:softHyphen/> — the two sides must stay in
-// step, or a paragraph changes shape merely by being edited.
-const NBHYPHEN = '\u2011'; // non-breaking hyphen
-const SOFTHYPHEN = '\u00AD'; // soft hyphen (invisible — never type it literally)
-const SPLIT_RE = /([\n\t\u2011\u00AD])/;
-const AS_ELEMENT: Record<string, string> = {
-  '\n': '<w:br/>',
-  '\t': '<w:tab/>',
-  [NBHYPHEN]: '<w:noBreakHyphen/>',
-  [SOFTHYPHEN]: '<w:softHyphen/>',
-};
-
-/** Render paragraph text as a single run, mapping the structural characters. */
-function runsFor(text: string, rPrXml: string): string {
-  let out = '';
-  for (const part of String(text).split(SPLIT_RE)) {
-    const element = AS_ELEMENT[part];
-    if (element) out += element;
-    else if (part !== '') out += `<w:t xml:space="preserve">${xmlText(part)}</w:t>`;
-  }
-  if (!out) out = '<w:t xml:space="preserve"></w:t>';
-  return `<w:r>${rPrXml}${out}</w:r>`;
-}
-
-/** Rebuild one `<w:p>` around new text, preserving its paragraph properties. */
-function buildParagraph(para: Para, text: string): string {
-  const { pAttrs, pPrXml, rPrXml } = para.src;
-  return `<w:p${pAttrs || ''}>${pPrXml || ''}${runsFor(text, rPrXml || '')}</w:p>`;
-}
-
-// w14:paraId / w14:textId must be unique per paragraph, so a clone cannot keep
-// the original's — Word uses them to anchor comments and revisions.
-const CLONE_DROP_ATTR = /\s+w14:(?:paraId|textId)="[^"]*"/g;
+// ── planning the splices ─────────────────────────────────────────────────────
 
 /**
  * The paragraph a newly inserted one should copy its formatting from.
@@ -129,17 +87,16 @@ function clonedParagraph(
   const tpl = listTpl && isClaimLine(line) ? listTpl : templateNear(paras, i);
   // Only reachable with a non-empty `paras`, which planEdits guarantees.
   if (!tpl) return '';
-  const src = { ...tpl.src, pAttrs: (tpl.src.pAttrs || '').replace(CLONE_DROP_ATTR, '') };
   // An empty line is a spacer, and an empty list item would still consume a
   // claim number, so it inherits the formatting but never the numbering.
-  if (!line.trim()) src.pPrXml = (src.pPrXml || '').replace(NUMPR_RE, '');
-  const clone = { ...tpl, src };
-  if (!claims) return buildParagraph(clone, stripAutoNumber(line, tpl));
-  const { para, text } = conformClaim(clone, line, listTpl);
-  return buildParagraph(para, text);
+  if (!line.trim()) return newParagraph(unlisted(tpl), line);
+  const { para, text } = claims
+    ? conformClaim(tpl, line, listTpl)
+    : { para: tpl, text: stripAutoNumber(line, tpl) };
+  // Splitting a paragraph in two gives the text of one half to a new paragraph.
+  const from = [paras[i], paras[i + 1]].find((p) => p && fileText(p).includes(text));
+  return newParagraph(para, text, from);
 }
-
-// ── planning the splices ─────────────────────────────────────────────────────
 
 // A textarea hands back \n, but text pasted from another tool can carry CRLF or
 // bare CR. Left alone those would make every line differ from its imported
@@ -223,10 +180,9 @@ export function planEdits(
     const was = paras[pi];
     if (!was) continue;
     if (rec.deleted) {
-      // A table cell without a paragraph is a corrupt file, so the one that
-      // closes a cell is emptied instead of removed.
-      const xml = was.endsCell ? buildParagraph(was, '') : '';
-      if (!was.endsCell || was.text)
+      // One that has to stay is emptied, and no longer takes up a number.
+      const xml = mustStay(was) ? editParagraph(was, '', unlisted(was).src.pPrXml) : '';
+      if (xml !== was.src.xml)
         splices.push({ xmlStart: was.src.xmlStart, xmlEnd: was.src.xmlEnd, xml });
       continue;
     }
@@ -238,19 +194,11 @@ export function planEdits(
     // Whatever the user left alone stays as it is, numbering included.
     if (edge(line) === was.text) continue;
     const { para, text } = finalise(was, line);
-    const next = edge(text);
-    const wasText = stripAutoNumber(was.text, was);
-    // A paragraph also has to be rewritten when only its numbering changed —
-    // the claim text can be identical and still be sitting in the wrong kind
-    // of paragraph.
-    const reshaped = (para.src.pPrXml || '') !== (was.src.pPrXml || '');
-    if (next !== wasText || reshaped) {
-      splices.push({
-        xmlStart: was.src.xmlStart,
-        xmlEnd: was.src.xmlEnd,
-        xml: buildParagraph(para, next),
-      });
-    }
+    // The numbering can change without the text: the claim text can be identical
+    // and still be sitting in the wrong kind of paragraph.
+    const xml = editParagraph(was, edge(text), para.src.pPrXml);
+    if (xml !== was.src.xml)
+      splices.push({ xmlStart: was.src.xmlStart, xmlEnd: was.src.xmlEnd, xml });
   }
 
   /** Add lines as new paragraphs beside paragraph `pi`, formatted like it. */
@@ -316,13 +264,14 @@ export function orderSplices(splices: Splice[], xmlLength: number): Splice[] {
   return ordered;
 }
 
-/** Apply ordered splices to document.xml. */
-function applySplices(xml: string, splices: Splice[]): string {
-  let out = xml;
-  for (const s of orderSplices(splices, xml.length))
-    out = out.slice(0, s.xmlStart) + s.xml + out.slice(s.xmlEnd);
-  return out;
-}
+/** Apply splices to document.xml. */
+const applySplices = (xml: string, splices: Splice[]): string =>
+  applyCuts(
+    xml,
+    orderSplices(splices, xml.length)
+      .reverse()
+      .map((s) => ({ from: s.xmlStart, to: s.xmlEnd, text: s.xml }))
+  );
 
 /**
  * Produce an edited .docx.
@@ -344,11 +293,11 @@ export function createDocx(sections: NewSection[]): Uint8Array {
   const body = sections
     .map((sec) => {
       const head = sec.heading
-        ? `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${runsFor(sec.heading, '')}</w:p>`
+        ? `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${runFor(sec.heading)}</w:p>`
         : '';
       const paras = normalizeNewlines(sec.text || '')
         .split('\n')
-        .map((l) => `<w:p>${runsFor(l, '')}</w:p>`)
+        .map((l) => `<w:p>${runFor(l)}</w:p>`)
         .join('');
       return head + paras;
     })
