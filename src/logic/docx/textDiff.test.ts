@@ -24,6 +24,15 @@ describe('textEdits', () => {
       ['shaft', 'axle'],
     ]);
   });
+  it('takes neighbouring words one by one, as long as there are as many', () => {
+    expect(edits('The housing 12 is', 'The casing 22 is')).toEqual([
+      ['hou', 'ca'],
+      ['1', '2'],
+    ]);
+    expect(edits('The housing 12 is', 'The big casing 22 is')).toEqual([
+      ['housing 1', 'big casing 2'],
+    ]);
+  });
   it('sees text added or deleted at either end and in the middle', () => {
     expect(edits('A cover.', 'New. A cover.')).toEqual([['', 'New. ']]);
     expect(edits('A cover.', 'A cover. New.')).toEqual([['', ' New.']]);

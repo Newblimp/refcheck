@@ -286,6 +286,16 @@ describe('App (interactive)', () => {
       await waitFor(() => expect(maybe(container, '.imp-banner')).toBeNull());
     });
 
+    it('says that a footnote went with the paragraph it stood in', async () => {
+      render(<App />);
+      const note = '<w:p><w:r><w:t>Gone.</w:t><w:footnoteReference w:id="2"/></w:r></w:p>';
+      drop(doc + note);
+      await waitFor(() => expect(editor().value).toContain('Gone.'));
+      typeInto('The device 10.');
+      await exportNow();
+      expect(await screen.findByText(/1 footnote or comment went with/)).toBeInTheDocument();
+    });
+
     it('goes back to writing into the first file when a second import is undone', async () => {
       vi.spyOn(window, 'confirm').mockReturnValue(true);
       render(<App />);

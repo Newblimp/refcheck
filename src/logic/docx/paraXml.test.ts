@@ -29,6 +29,13 @@ describe('editParagraph', () => {
     );
   });
 
+  it('tells a word in italics from the number after it, when both change', () => {
+    const xml = p(r('The '), r('housing', ITALIC), r(' 12 turns.'));
+    expect(edit(xml, 'The casing 22 turns.')).toBe(
+      p(r('The '), r('casing', ITALIC), r(' 22 turns.'))
+    );
+  });
+
   it.each([
     ['a picture', r('<w:drawing><wp:inline/></w:drawing>')],
     ['an equation', '<m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath>'],

@@ -49,18 +49,25 @@ export function textEdits(was: string, now: string): TextEdit[] {
   const pairs = commonPairs(midA, midB);
 
   const common = start + tail + length(pairs.map(([i]) => midA[i] ?? ''));
-  if (common < MIN_COMMON * Math.min(was.length, now.length))
+  if (midA.length !== midB.length && common < MIN_COMMON * Math.min(was.length, now.length))
     return [trimmed(was, 0, was.length, now)];
 
   const edits: TextEdit[] = [];
+  let at = start;
+  const replace = (old: string, text: string): void => {
+    if (old !== text) edits.push(trimmed(was, at, at + old.length, text));
+    at += old.length;
+  };
   let i = 0,
-    j = 0,
-    at = start;
+    j = 0;
   for (const [pi, pj] of [...pairs, [midA.length, midB.length] as const]) {
-    const to = at + length(midA.slice(i, pi));
-    const text = midB.slice(j, pj).join('');
-    if (to > at || text) edits.push(trimmed(was, at, to, text));
-    at = to + (midA[pi]?.length ?? 0);
+    const old = midA.slice(i, pi);
+    const text = midB.slice(j, pj);
+    // As many words as before: each takes the place of one, and its formatting. In
+    // "*housing* 12" → "*casing* 22" the number is no part of the italics.
+    if (old.length === text.length) old.forEach((word, k) => replace(word, text[k] ?? ''));
+    else replace(old.join(''), text.join(''));
+    at += midA[pi]?.length ?? 0;
     i = pi + 1;
     j = pj + 1;
   }
